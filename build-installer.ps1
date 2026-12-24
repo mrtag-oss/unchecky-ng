@@ -7,7 +7,7 @@ param(
     [switch]$SkipPublish,
     [string]$SignThumbprint = '',
     [string]$SignPfxPath = '',
-    [string]$SignPfxPassword = '',
+    [SecureString]$SignPfxPassword,
     [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 
@@ -55,17 +55,26 @@ function Invoke-LocalCodeSign([string[]]$Files) {
     foreach ($f in $Files) {
         if (-not (Test-Path $f)) { continue }
         $signArgs = @('sign', '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256')
-        if (-not [string]::IsNullOrWhiteSpace($SignThumbprint)) {
-            $signArgs += @('/sha1', $SignThumbprint)
-        } else {
-            $signArgs += @('/f', $SignPfxPath)
-            if (-not [string]::IsNullOrWhiteSpace($SignPfxPassword)) {
-                $signArgs += @('/p', $SignPfxPassword)
+        $bstr = [IntPtr]::Zero
+        try {
+            if (-not [string]::IsNullOrWhiteSpace($SignThumbprint)) {
+                $signArgs += @('/sha1', $SignThumbprint)
+            } else {
+                $signArgs += @('/f', $SignPfxPath)
+                if ($null -ne $SignPfxPassword -and $SignPfxPassword.Length -gt 0) {
+                    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SignPfxPassword)
+                    $plainPwd = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+                    $signArgs += @('/p', $plainPwd)
+                }
+            }
+            $signArgs += $f
+            & $st @signArgs
+            if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $f (exit $LASTEXITCODE)" }
+        } finally {
+            if ($bstr -ne [IntPtr]::Zero) {
+                [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
             }
         }
-        $signArgs += $f
-        & $st @signArgs
-        if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $f (exit $LASTEXITCODE)" }
     }
 }
 
