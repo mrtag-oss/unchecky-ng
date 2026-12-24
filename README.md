@@ -1,64 +1,76 @@
 # UncheckyNg
 
-Clean-room, injection-free Windows installer offer guard written in **C# / .NET 10** (Windows Forms + Windows UI Automation, **0 third-party NuGet dependencies**, **0 telemetry**).
+**English** | [Русский](README.ru.md)
+
+A clean-room, injection-free Windows installer offer guard built with **C# / .NET 10** (Windows Forms + Windows UI Automation, **0 third-party NuGet dependencies**, **0 telemetry**).
 
 ---
 
-## Возможности / Features
+## Features
 
-- **Без DLL-инъекций и глобальных хуков (Injection-free)**:
-  - Работает исключительно через штатные **Win32-сообщения с таймаутом** (`SendMessageTimeoutW`), официальный **Windows UI Automation API**, разрешение соседних подписей `Static`/`SysLink` (Zona, NSIS) и визуальный инспектор кастомных owner-drawn чекбоксов (включая Delphi **`TACLCheckBox`** в установщике **AIMP**, `TAxCheckBox`, `TRzCheckBox`).
-- **Умное переключение и предупреждения**:
-  - Автоматически снимает галочки навязанных предложений (панели инструментов, рекламные антивирусы, браузеры, стартовые страницы, телеметрия — EN/RU) и переключает `Express / Typical / Быстрая` → `Custom / Выборочная`.
-  - **Защита от ложных срабатываний**: не трогает лицензионные соглашения (`EULA`, `Terms of Use`), ярлыки, `PATH`, отрицательные формулировки («Не устанавливать…», `No, thanks`) и собственный бренд установщика.
-  - **Предупреждение при изменении выбора**: если ранее снятую галочку снова отметили или переключили `Custom` обратно на `Typical / Express`, показывает неблокирующее предупреждение поверх окон с кнопкой возврата в один клик (без бесконечной «борьбы» с пользователем).
-- **Вкладка «Блокировки» / App Blocks (нефиксированные имена `.exe` и `.msi`)**:
-  - Блокировка нежелательных установщиков и приложений средствами самого UncheckyNg (встроенные правила: **Yandex**, **MAX**, **360 Total Security / 360 Secure Browser** + добавление любых `.exe`/`.msi`).
-  - Поддержка **масок (`*`, `?`)** в именах процессов и **распознавания переименованных `.exe`** по PE-метаданным (`OriginalFilename`, `ProductName`, `CompanyName`) и цифровой подписи Authenticode (`crypt32.dll`, без сетевых запросов).
-  - Встроенный очиститель устаревших системных блокировок Windows (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
-- **Надёжный автозапуск и учёт UAC / UIPI**:
-  - При включении автозапуска с правами администратора регистрируется задача Планировщика Windows через UTF-16 XML (`HighestAvailable`, работает и от батареи, без ограничения в 72 часа, задержка старта проводника + `ChangeWindowMessageFilterEx` для `TaskbarCreated`).
-- **Опциональная блокировка `hosts`**:
-  - Блок `# unchecky_ng_begin` ... `# unchecky_ng_end` (37 рекламных/бандл-CDN доменов) с автоматической резервной копией `hosts.unchecky_ng.bak` и безопасной записью на месте.
-- **Полная локализация RU / EN** с мгновенным переключением на лету (основное приложение, предупреждения, установщик и деинсталлятор).
-- **Единый установщик / деинсталлятор** (`UncheckyNg_Setup.exe`) с тихим режимом (`/S`) и обновлением поверх существующей установки.
-
----
-
-## Структура проекта / Project Layout
-
-- `src/UncheckyNg.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
-- `src/UncheckyNg.App` — GUI в системном трее (`MainForm`, `OfferWarningForm`, `Localization`) и CLI-режимы.
-- `src/UncheckyNg.Setup` — единый установщик и деинсталлятор (`SetupEngine`, `SetupForm`, `UninstallForm`).
-- `src/UncheckyNg.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
-- `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNg_Setup.exe`.
-- `rules.default.json` — эталонная копия встроенных правил.
+- **Zero DLL Injection & Zero Global Hooks**:
+  - Uses standard timeout-guarded **Win32 window messages** (`SendMessageTimeoutW`), the official **Windows UI Automation API**, adjacent `Static`/`SysLink` label resolution (Zona, NSIS), and visual pixel inspection for custom owner-drawn checkboxes (including Delphi **`TACLCheckBox`** in the **AIMP** installer, `TAxCheckBox`, `TRzCheckBox`).
+- **Smart Offer Removal & Re-check Warnings**:
+  - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU) and switches `Express / Typical` radio options to `Custom`.
+  - **False-positive protection**: protects license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes.
+  - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNg shows a non-blocking topmost warning popup with a one-click restore button (`Uncheck it again` / `Switch back to Custom`) instead of fighting the user in a loop.
+- **App Blocks (Wildcards + Renamed `.exe` Detection)**:
+  - Blocks unwanted installers and applications directly inside UncheckyNg (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
+  - Supports `*` / `?` process-name wildcards and filename-independent **PE `VersionInfo` metadata + Authenticode publisher signature** detection (`crypt32.dll`, offline with zero network calls) so renamed `.exe` files are still caught.
+  - Includes a built-in cleaner for legacy Windows system locks (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
+- **Reliable Elevated Autostart & UAC / UIPI Handling**:
+  - Registers a UTF-16 Task Scheduler XML logon task (`HighestAvailable`, runs on AC and battery power, no 72-hour execution timeout, Explorer startup delay + `ChangeWindowMessageFilterEx` for `TaskbarCreated` tray reliability).
+- **Optional `hosts` Adware CDN Blocking**:
+  - Manages a bounded `# unchecky_ng_begin` ... `# unchecky_ng_end` section (37 known bundle/adware CDN domains) with automatic `hosts.unchecky_ng.bak` backup and safe in-place writes.
+- **Full RU / EN Localization**:
+  - Instant live language switching across the main app, warning popups, activity log, installer, and uninstaller.
+- **Single-File Installer & Uninstaller**:
+  - `UncheckyNg_Setup.exe` supports GUI install/upgrade, silent mode (`/S`), and clean uninstall (`Uninstall.exe`).
 
 ---
 
-## Сборка, тесты и запуск / Build & Usage
+## Download
 
-Требуется [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10.0).
+Grab the latest **`UncheckyNg_Setup.exe`** from [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
+
+Requires Windows 10/11 (x64) and [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+
+---
+
+## Project Layout
+
+- `src/UncheckyNg.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
+- `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `OfferWarningForm`, `Localization`) and CLI commands.
+- `src/UncheckyNg.Setup` — single-file installer and uninstaller (`SetupEngine`, `SetupForm`, `UninstallForm`).
+- `src/UncheckyNg.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
+- `build-installer.ps1` — builds `release\UncheckyNg_Setup.exe`.
+- `rules.default.json` — reference copy of the built-in rules.
+
+---
+
+## Build, Test & CLI Usage
+
+Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10.0).
 
 ```powershell
-# Сборка решения
+# Build the solution
 dotnet build UncheckyNg.slnx -c Release
 
-# Запуск всех тестов (24 теста: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / locale)
+# Run the full test suite (24 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / locale)
 dotnet run --project src\UncheckyNg.Tests -c Release
 
-# Сборка однофайлового установщика (release\UncheckyNg_Setup.exe)
+# Build the single-file installer (release\UncheckyNg_Setup.exe)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
 
-# Тихая установка / удаление
+# Silent install / uninstall
 .\release\UncheckyNg_Setup.exe /S
 .\release\UncheckyNg_Setup.exe /S /D="C:\Program Files\UncheckyNg" --apply-hosts
 "C:\Program Files\UncheckyNg\Uninstall.exe" --uninstall /S
 
-# Запуск GUI из исходников
+# Launch GUI from source
 dotnet run --project src\UncheckyNg.App -c Release
 
-# CLI-режимы
+# CLI modes
 UncheckyNg.exe --help
 UncheckyNg.exe --scan-once --dry-run
 UncheckyNg.exe --watch
