@@ -81,3 +81,15 @@ UncheckyNg.exe --blocks-status
 UncheckyNg.exe --remove-system-blocks
 UncheckyNg.exe --export-rules
 ```
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+See [CODE_SIGNING.md](CODE_SIGNING.md) for the full code signing policy, build provenance, privacy policy, and team roles, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+
+## License
+
+Released under the [MIT License](LICENSE).

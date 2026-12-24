@@ -1,4 +1,4 @@
-name: Build & Release Installer
+name: Build, Sign & Release Installer
 
 on:
   push:
@@ -7,20 +7,26 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional existing/new release tag to upload UncheckyNg_Setup.exe to (e.g. v1.0.0)'
+        description: 'Release tag to publish/update UncheckyNg_Setup.exe (e.g. v1.0.0)'
         required: false
         default: ''
       app_version:
         description: 'Installer display version (e.g. 1.0.0)'
         required: false
         default: '1.0.0'
+      signing_policy:
+        description: 'SignPath signing policy slug (release-signing or test-signing)'
+        required: false
+        default: 'release-signing'
 
 permissions:
   contents: write
 
 jobs:
-  build-installer:
+  build-and-sign:
     runs-on: windows-latest
+    env:
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,6 +42,51 @@ jobs:
       - name: Run test suite
         run: .\src\UncheckyNg.Tests\bin\Release\net10.0-windows\UncheckyNg.Tests.exe
 
+      - name: Publish UncheckyNg.App payload
+        shell: pwsh
+        run: .\build-installer.ps1 -PublishOnly
+
+      # --- Stage 1: Sign inner app binaries via SignPath Foundation (when configured) ---
+      - name: Pack unsigned app binaries for SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .\obj\sign-app | Out-Null
+          Compress-Archive -Path .\obj\installer-payload\UncheckyNg.exe, .\obj\installer-payload\UncheckyNg.dll, .\obj\installer-payload\UncheckyNg.Core.dll -DestinationPath .\obj\sign-app\app-binaries-unsigned.zip -Force
+
+      - name: Upload unsigned app binaries artifact
+        id: upload-unsigned-app
+        if: env.HAS_SIGNPATH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-binaries-unsigned
+          path: obj/sign-app/app-binaries-unsigned.zip
+
+      - name: Sign app binaries with SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG || ''unchecky-ng'' }}'
+          signing-policy-slug: '${{ inputs.signing_policy || ''release-signing'' }}'
+          artifact-configuration-slug: '${{ vars.SIGNPATH_APP_ARTIFACT_SLUG || ''app-binaries'' }}'
+          github-artifact-id: '${{ steps.upload-unsigned-app.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: './obj/sign-app-signed'
+
+      - name: Unpack signed app binaries into installer payload
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $signedZip = Get-ChildItem .\obj\sign-app-signed -Filter '*.zip' | Select-Object -First 1
+          if ($signedZip) {
+            Expand-Archive -Path $signedZip.FullName -DestinationPath .\obj\installer-payload -Force
+          } else {
+            Copy-Item -Force .\obj\sign-app-signed\* .\obj\installer-payload\
+          }
+
+      # --- Build Inno Setup 6 Installer ---
       - name: Ensure Inno Setup 6 is installed
         shell: pwsh
         run: |
@@ -56,7 +107,40 @@ jobs:
             $tagVer = '${{ github.ref_name }}'.TrimStart('v')
             if ($tagVer -match '^\d+\.\d+\.\d+') { $ver = $tagVer }
           }
-          .\build-installer.ps1 -Version $ver
+          .\build-installer.ps1 -Version $ver -SkipPublish
+
+      # --- Stage 2: Sign UncheckyNg_Setup.exe via SignPath Foundation (when configured) ---
+      - name: Upload unsigned installer artifact
+        id: upload-unsigned-installer
+        if: env.HAS_SIGNPATH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: release/UncheckyNg_Setup.exe
+
+      - name: Sign installer with SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG || ''unchecky-ng'' }}'
+          signing-policy-slug: '${{ inputs.signing_policy || ''release-signing'' }}'
+          artifact-configuration-slug: '${{ vars.SIGNPATH_INSTALLER_ARTIFACT_SLUG || ''installer'' }}'
+          github-artifact-id: '${{ steps.upload-unsigned-installer.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: './obj/sign-installer-signed'
+
+      - name: Replace release installer with SignPath-signed binary
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $signedExe = Get-ChildItem .\obj\sign-installer-signed -Filter '*.exe' -Recurse | Select-Object -First 1
+          if (-not $signedExe) { throw 'Signed installer .exe not found in SignPath output.' }
+          Copy-Item -Force $signedExe.FullName .\release\UncheckyNg_Setup.exe
+          $sig = Get-AuthenticodeSignature .\release\UncheckyNg_Setup.exe
+          Write-Host "Signature Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Authenticode signature verification failed: $($sig.Status)" }
 
       - name: Compute SHA-256 checksum
         id: hash
@@ -67,10 +151,9 @@ jobs:
           Write-Host "Size: $($fi.Length) bytes"
           Write-Host "SHA256: $sha"
           "sha256=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "size_kb=$([Math]::Round($fi.Length / 1KB, 1))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "$sha  UncheckyNg_Setup.exe" | Set-Content .\release\SHA256SUMS.txt
 
-      - name: Upload installer artifact
+      - name: Upload final installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: UncheckyNg_Setup
@@ -78,7 +161,7 @@ jobs:
             release/UncheckyNg_Setup.exe
             release/SHA256SUMS.txt
 
-      - name: Upload installer to GitHub Release
+      - name: Publish installer to GitHub Release
         if: github.ref_type == 'tag' || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,7 +172,7 @@ jobs:
           gh release view $tag --repo ${{ github.repository }} 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) { $exists = $false }
           if ($exists) {
-            gh release upload $tag .\release\UncheckyNg_Setup.exe --repo ${{ github.repository }} --clobber
+            gh release upload $tag .\release\UncheckyNg_Setup.exe .\release\SHA256SUMS.txt --repo ${{ github.repository }} --clobber
           } else {
-            gh release create $tag .\release\UncheckyNg_Setup.exe --repo ${{ github.repository }} --title "UncheckyNg $tag" --generate-notes
+            gh release create $tag .\release\UncheckyNg_Setup.exe .\release\SHA256SUMS.txt --repo ${{ github.repository }} --title "UncheckyNg $tag" --generate-notes
           }

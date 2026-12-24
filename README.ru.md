@@ -80,3 +80,15 @@ UncheckyNg.exe --blocks-status
 UncheckyNg.exe --remove-system-blocks
 UncheckyNg.exe --export-rules
 ```
+
+---
+
+## Политика цифровой подписи кода
+
+Бесплатная цифровая подпись кода предоставляется [SignPath.io](https://signpath.io), сертификат выдан [SignPath Foundation](https://signpath.org).
+
+Подробная политика подписи, конфиденциальности и ролей команды — в [CODE_SIGNING.md](CODE_SIGNING.md), политика безопасности — в [SECURITY.md](SECURITY.md).
+
+## Лицензия
+
+Проект распространяется под лицензией [MIT License](LICENSE).

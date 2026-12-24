@@ -2,7 +2,13 @@
 param(
     [string]$Version = '1.0.0',
     [switch]$SelfContained,
-    [switch]$NoRestore
+    [switch]$NoRestore,
+    [switch]$PublishOnly,
+    [switch]$SkipPublish,
+    [string]$SignThumbprint = '',
+    [string]$SignPfxPath = '',
+    [string]$SignPfxPassword = '',
+    [string]$TimestampUrl = 'http://timestamp.digicert.com'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,27 +32,80 @@ $payloadDir = Join-Path $root 'obj\installer-payload'
 $releaseDir = Join-Path $root 'release'
 $scFlag = if ($SelfContained) { 'true' } else { 'false' }
 
-Write-Host "=== 1/2 Publishing UncheckyNg.App (win-x64, standard multi-file, self-contained=$scFlag) ==="
-if (Test-Path $payloadDir) { Remove-Item -Recurse -Force $payloadDir }
-New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
+function Find-SignTool {
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+    if (Test-Path $kits) {
+        $found = Get-ChildItem $kits -Recurse -Filter 'signtool.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    return $null
+}
 
-$appArgs = @(
-    'publish', 'src\UncheckyNg.App\UncheckyNg.App.csproj',
-    '-c', 'Release',
-    '-r', 'win-x64',
-    '--self-contained', $scFlag,
-    '-p:PublishSingleFile=false',
-    '-p:DebugType=none',
-    '-p:DebugSymbols=false',
-    '-m:1', '-nr:false',
-    '-o', $payloadDir
-) + $extraArgs
-& dotnet @appArgs
-if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNg.App (exit $LASTEXITCODE)" }
+function Invoke-LocalCodeSign([string[]]$Files) {
+    if ([string]::IsNullOrWhiteSpace($SignThumbprint) -and [string]::IsNullOrWhiteSpace($SignPfxPath)) {
+        return
+    }
+    $st = Find-SignTool
+    if (-not $st) { throw "signtool.exe not found (install Windows SDK Signing Tools)." }
+    foreach ($f in $Files) {
+        if (-not (Test-Path $f)) { continue }
+        $signArgs = @('sign', '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256')
+        if (-not [string]::IsNullOrWhiteSpace($SignThumbprint)) {
+            $signArgs += @('/sha1', $SignThumbprint)
+        } else {
+            $signArgs += @('/f', $SignPfxPath)
+            if (-not [string]::IsNullOrWhiteSpace($SignPfxPassword)) {
+                $signArgs += @('/p', $SignPfxPassword)
+            }
+        }
+        $signArgs += $f
+        & $st @signArgs
+        if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $f (exit $LASTEXITCODE)" }
+    }
+}
 
-Copy-Item -Force (Join-Path $root 'rules.default.json') (Join-Path $payloadDir 'rules.default.json')
-Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $payloadDir 'README.md')
-Copy-Item -Force (Join-Path $root 'README.ru.md') (Join-Path $payloadDir 'README.ru.md')
+if (-not $SkipPublish) {
+    Write-Host "=== 1/2 Publishing UncheckyNg.App (win-x64, standard multi-file, self-contained=$scFlag) ==="
+    if (Test-Path $payloadDir) { Remove-Item -Recurse -Force $payloadDir }
+    New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
+
+    $appArgs = @(
+        'publish', 'src\UncheckyNg.App\UncheckyNg.App.csproj',
+        '-c', 'Release',
+        '-r', 'win-x64',
+        '--self-contained', $scFlag,
+        '-p:PublishSingleFile=false',
+        '-p:DebugType=none',
+        '-p:DebugSymbols=false',
+        '-m:1', '-nr:false',
+        '-o', $payloadDir
+    ) + $extraArgs
+    & dotnet @appArgs
+    if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNg.App (exit $LASTEXITCODE)" }
+
+    Copy-Item -Force (Join-Path $root 'rules.default.json') (Join-Path $payloadDir 'rules.default.json')
+    Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $payloadDir 'README.md')
+    Copy-Item -Force (Join-Path $root 'README.ru.md') (Join-Path $payloadDir 'README.ru.md')
+    if (Test-Path (Join-Path $root 'LICENSE')) {
+        Copy-Item -Force (Join-Path $root 'LICENSE') (Join-Path $payloadDir 'LICENSE')
+    }
+
+    Invoke-LocalCodeSign @(
+        (Join-Path $payloadDir 'UncheckyNg.exe'),
+        (Join-Path $payloadDir 'UncheckyNg.dll'),
+        (Join-Path $payloadDir 'UncheckyNg.Core.dll')
+    )
+}
+
+if ($PublishOnly) {
+    Write-Host "Payload published to $payloadDir (-PublishOnly)."
+    exit 0
+}
 
 Write-Host "=== 2/2 Compiling native Inno Setup 6 installer (release\UncheckyNg_Setup.exe) ==="
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
@@ -71,6 +130,8 @@ $issPath = Join-Path $root 'installer\UncheckyNg.iss'
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed (exit $LASTEXITCODE)" }
 
 $setupExe = Join-Path $releaseDir 'UncheckyNg_Setup.exe'
+Invoke-LocalCodeSign @($setupExe)
+
 $fi = Get-Item $setupExe
 $hash = (Get-FileHash $setupExe -Algorithm SHA256).Hash
 Write-Host ""
