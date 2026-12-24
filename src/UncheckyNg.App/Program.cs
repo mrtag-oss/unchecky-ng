@@ -62,13 +62,47 @@ internal static class Program
             "--hosts-remove" or
             "--blocks-status" or
             "--remove-system-blocks" or
-            "--export-rules";
+            "--autostart-enable" or
+            "--autostart-disable" or
+            "--export-rules" ||
+        arg.StartsWith("--init-language=", StringComparison.OrdinalIgnoreCase);
 
     private static int RunCli(string[] args)
     {
-        AttachParentConsoleIfNeeded();
-
         var lower = args.Select(a => a.ToLowerInvariant()).ToHashSet();
+        var quiet = lower.Contains("--quiet") || lower.Contains("/s") || lower.Contains("--silent");
+        if (!quiet)
+            AttachParentConsoleIfNeeded();
+
+        var initLangArg = args.FirstOrDefault(a => a.StartsWith("--init-language=", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrEmpty(initLangArg))
+        {
+            var langVal = initLangArg["--init-language=".Length..].Trim().ToLowerInvariant();
+            var normalizedLang = langVal == "en" ? "en" : "ru";
+            var settingsPath = SettingsStore.GetDefaultSettingsPath();
+            if (!File.Exists(settingsPath))
+                SettingsStore.Save(new AppSettings { Language = normalizedLang }, settingsPath);
+            // Ensure rules.json in %LocalAppData%\UncheckyNg is created/migrated on install.
+            RulesStore.LoadOrCreate(Path.Combine(SettingsStore.GetAppDataDir(), "rules.json"));
+            return 0;
+        }
+
+        if (lower.Contains("--autostart-enable"))
+        {
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            var ok = StartupManager.TrySetEnabled(true, exePath, out var warn);
+            if (!quiet && !string.IsNullOrWhiteSpace(warn))
+                Console.WriteLine(warn);
+            return ok ? 0 : 0; // Registry fallback already applied if Task Scheduler warned
+        }
+
+        if (lower.Contains("--autostart-disable"))
+        {
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            StartupManager.SetEnabled(false, exePath);
+            return 0;
+        }
+
         var dryRun = lower.Contains("--dry-run");
         var rules = RulesStore.LoadOrCreate();
         var settings = SettingsStore.Load();
@@ -86,6 +120,7 @@ internal static class Program
             Console.WriteLine("  UncheckyNg.exe --hosts-remove   (requires Administrator)");
             Console.WriteLine("  UncheckyNg.exe --blocks-status  Show UncheckyNg app blocks & Windows system blocks");
             Console.WriteLine("  UncheckyNg.exe --remove-system-blocks (requires Administrator)");
+            Console.WriteLine("  UncheckyNg.exe --autostart-enable / --autostart-disable");
             Console.WriteLine("  UncheckyNg.exe --export-rules   Save default rules.json beside exe");
             return 0;
         }

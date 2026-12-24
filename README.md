@@ -24,8 +24,8 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - Manages a bounded `# unchecky_ng_begin` ... `# unchecky_ng_end` section (37 known bundle/adware CDN domains) with automatic `hosts.unchecky_ng.bak` backup and safe in-place writes.
 - **Full RU / EN Localization**:
   - Instant live language switching across the main app, warning popups, activity log, installer, and uninstaller.
-- **Single-File Installer & Uninstaller with Automatic `.NET 10 Runtime` Bootstrapper**:
-  - `UncheckyNg_Setup.exe` works even on clean Windows 10/11 machines without `.NET 10` installed — it automatically checks for **Microsoft .NET 10 Desktop Runtime (x64)**, downloads it from Microsoft's official endpoint, verifies its Authenticode signature (`Microsoft Corporation`), installs it silently, and launches setup. Supports GUI install/upgrade, silent mode (`/S`), and clean uninstall (`Uninstall.exe`).
+- **Standard Native Installer & Uninstaller (Inno Setup 6) with Automatic `.NET 10 Runtime` Download**:
+  - `UncheckyNg_Setup.exe` is built as a standard native Win32 **Inno Setup 6** installer (works on clean Windows 10/11 machines without `.NET 10` pre-installed, automatically checks for **Microsoft .NET 10 Desktop Runtime (x64)** and downloads/installs it from Microsoft's official endpoint, supports GUI install/upgrade, `/VERYSILENT` mode, and clean Windows uninstall).
 
 ---
 
@@ -41,8 +41,9 @@ Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.micros
 
 - `src/UncheckyNg.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `OfferWarningForm`, `Localization`) and CLI commands.
-- `src/UncheckyNg.Setup` — single-file installer and uninstaller (`SetupEngine`, `SetupForm`, `UninstallForm`).
-- `src/UncheckyNg.Bootstrapper` — zero-.NET-10-dependency bootstrapper (`.NET Framework 4.8` built into Windows) that checks, downloads, verifies Microsoft's signature, and installs `.NET 10 Desktop Runtime (x64)` when missing.
+- `installer/UncheckyNg.iss` — native Win32 **Inno Setup 6** installer script (RU/EN localization, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
+- `installer/github-actions-release.yml` — optional GitHub Actions CI/release workflow template (copy to `.github/workflows/release.yml` if desired).
+- `src/UncheckyNg.Setup` — optional standalone C# setup library & test harness (`SetupEngine`).
 - `src/UncheckyNg.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
 - `build-installer.ps1` — builds `release\UncheckyNg_Setup.exe`.
 - `rules.default.json` — reference copy of the built-in rules.
@@ -60,13 +61,13 @@ dotnet build UncheckyNg.slnx -c Release
 # Run the full test suite (24 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / locale)
 dotnet run --project src\UncheckyNg.Tests -c Release
 
-# Build the single-file installer (release\UncheckyNg_Setup.exe)
+# Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
 
-# Silent install / uninstall
-.\release\UncheckyNg_Setup.exe /S
-.\release\UncheckyNg_Setup.exe /S /D="C:\Program Files\UncheckyNg" --apply-hosts
-"C:\Program Files\UncheckyNg\Uninstall.exe" --uninstall /S
+# Silent install / uninstall (Inno Setup)
+.\release\UncheckyNg_Setup.exe /VERYSILENT /NORESTART
+.\release\UncheckyNg_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNg" /TASKS="desktopicon,autostart,hostsblock"
+"C:\Program Files\UncheckyNg\unins000.exe" /VERYSILENT /NORESTART
 
 # Launch GUI from source
 dotnet run --project src\UncheckyNg.App -c Release
