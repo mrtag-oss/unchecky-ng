@@ -23,7 +23,8 @@ Clean-room защита установщиков Windows без DLL-инъекц
 - **Опциональная блокировка `hosts`**:
   - Блок `# unchecky_ng_begin` ... `# unchecky_ng_end` (37 рекламных/бандл-CDN доменов) с автоматической резервной копией `hosts.unchecky_ng.bak` и безопасной записью на месте.
 - **Полная локализация RU / EN** с мгновенным переключением на лету (основное приложение, предупреждения, журнал, установщик и деинсталлятор).
-- **Единый установщик / деинсталлятор** (`UncheckyNg_Setup.exe`) с тихим режимом (`/S`) и обновлением поверх существующей установки.
+- **Единый установщик / деинсталлятор с автопроверкой `.NET 10 Runtime`**:
+  - `UncheckyNg_Setup.exe` запускается даже на чистой Windows 10/11 без установленного `.NET 10` — автоматически проверяет наличие **Microsoft .NET 10 Desktop Runtime (x64)**, при отсутствии скачивает официальный пакет Microsoft, проверяет цифровую подпись (`Microsoft Corporation`), тихо устанавливает его и запускает установку UncheckyNg. Поддерживает тихий режим (`/S`) и чистое удаление (`Uninstall.exe`).
 
 ---
 
@@ -31,7 +32,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 Готовый установщик **`UncheckyNg_Setup.exe`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
-Требуется Windows 10/11 (x64) и [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+Требуется Windows 10/11 (x64). Если [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) не установлен, установщик автоматически скачает, проверит подпись и установит его с официального сервера Microsoft.
 
 ---
 
@@ -40,6 +41,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 - `src/UncheckyNg.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNg.App` — GUI в системном трее (`MainForm`, `OfferWarningForm`, `Localization`) и CLI-режимы.
 - `src/UncheckyNg.Setup` — единый установщик и деинсталлятор (`SetupEngine`, `SetupForm`, `UninstallForm`).
+- `src/UncheckyNg.Bootstrapper` — загрузчик без зависимости от `.NET 10` (на встроенном в Windows `.NET Framework 4.8`), проверяющий и при необходимости скачивающий/устанавливающий `.NET 10 Desktop Runtime (x64)` с проверкой подписи Microsoft.
 - `src/UncheckyNg.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
 - `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNg_Setup.exe`.
 - `rules.default.json` — эталонная копия встроенных правил.

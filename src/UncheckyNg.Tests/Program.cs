@@ -1085,6 +1085,29 @@ internal static class Program
             }
         });
 
+        Test("DotNetRuntimeHelper detects installed .NET 10 Desktop Runtime and validates Microsoft download URLs", () =>
+        {
+            var status = DotNetRuntimeHelper.DetectDesktopRuntimeX64(10);
+            AssertTrue(status.IsInstalled && !string.IsNullOrWhiteSpace(status.InstalledVersion),
+                $"Local .NET 10 Desktop Runtime detected ('{status.InstalledVersion}')");
+            AssertTrue(DotNetRuntimeHelper.IsOfficialMicrosoftDownloadHost(new Uri(status.DownloadUrl)),
+                "Official download URL passes Microsoft host validation");
+
+            AssertEq("10.0.16", DotNetRuntimeHelper.FindHighestMatchingVersion(["8.0.14", "10.0.2", "10.0.16", "10.0.16-preview.1", "11.0.0"], 10) ?? "",
+                "Selects highest stable .NET 10 version over prerelease and other majors");
+            AssertEq("10.0.0-rc.2", DotNetRuntimeHelper.FindHighestMatchingVersion(["8.0.14", "10.0.0-rc.2"], 10) ?? "",
+                "Falls back to prerelease when no stable .NET 10 exists");
+            AssertTrue(DotNetRuntimeHelper.FindHighestMatchingVersion(["8.0.14", "9.0.5"], 10) is null,
+                "Returns null when .NET 10 is absent");
+
+            AssertTrue(DotNetRuntimeHelper.IsOfficialMicrosoftDownloadHost(new Uri("https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe")),
+                "builds.dotnet.microsoft.com allowed");
+            AssertFalse(DotNetRuntimeHelper.IsOfficialMicrosoftDownloadHost(new Uri("http://builds.dotnet.microsoft.com/test.exe")),
+                "Plain HTTP rejected");
+            AssertFalse(DotNetRuntimeHelper.IsOfficialMicrosoftDownloadHost(new Uri("https://evil-microsoft.com.attacker.net/test.exe")),
+                "Spoofed host rejected");
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
     }

@@ -8,10 +8,12 @@ public sealed class SetupForm : Form
     private bool _isRu;
     private readonly bool _isUpgrade;
     private readonly int _systemBlocksCount;
+    private readonly DotNetRuntimeStatus _runtimeStatus;
 
     private Label _lblTitle = null!;
     private Label _lblSubtitle = null!;
     private Button _btnLang = null!;
+    private Label _lblRuntime = null!;
     private Label _lblPath = null!;
     private TextBox _txtPath = null!;
     private Button _btnBrowse = null!;
@@ -41,13 +43,14 @@ public sealed class SetupForm : Form
 
         var defaultRules = DefaultRules.Create();
         _systemBlocksCount = SystemBlockCleaner.GetStatus(defaultRules.BlockedApps).TotalCount;
+        _runtimeStatus = DotNetRuntimeHelper.DetectDesktopRuntimeX64();
 
         Text = "UncheckyNg Setup";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = true;
-        ClientSize = new Size(620, _systemBlocksCount > 0 ? 485 : 450);
+        ClientSize = new Size(620, _systemBlocksCount > 0 ? 508 : 474);
         Icon = CreateShieldIcon();
 
         BuildUi(existingDir ?? SetupEngine.GetDefaultInstallDir());
@@ -115,7 +118,16 @@ public sealed class SetupForm : Form
             Padding = new Padding(18, 14, 18, 10)
         };
 
-        var y = 12;
+        var y = 10;
+        _lblRuntime = new Label
+        {
+            Location = new Point(18, y),
+            AutoSize = true,
+            Font = new Font(Font.FontFamily, 8.8f),
+            ForeColor = _runtimeStatus.IsInstalled ? Color.FromArgb(20, 128, 82) : Color.FromArgb(186, 114, 18)
+        };
+        y += 24;
+
         _lblPath = new Label { Location = new Point(18, y), AutoSize = true, Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold) };
         y += 24;
 
@@ -174,7 +186,7 @@ public sealed class SetupForm : Form
         };
 
         body.Controls.AddRange([
-            _lblPath, _txtPath, _btnBrowse,
+            _lblRuntime, _lblPath, _txtPath, _btnBrowse,
             _chkStartMenu, _chkDesktop, _chkAutostart,
             _chkHosts, _chkCleanSysBlocks, _chkLaunch,
             _progress, _lblStatus
@@ -222,6 +234,9 @@ public sealed class SetupForm : Form
             _lblTitle.Text = $"UncheckyNg {SetupEngine.AppVersion}";
             _lblSubtitle.Text = "Защита установщиков без DLL-инъекций и телеметрии";
             _btnLang.Text = "EN";
+            _lblRuntime.Text = _runtimeStatus.IsInstalled
+                ? $"✓ Microsoft .NET 10 Desktop Runtime (x64): установлен (v{_runtimeStatus.InstalledVersion})"
+                : "! Microsoft .NET 10 Desktop Runtime (x64): не найден";
             _lblPath.Text = "Папка установки:";
             _btnBrowse.Text = "Обзор…";
             _chkStartMenu.Text = "Создать ярлыки в меню «Пуск»";
@@ -245,6 +260,9 @@ public sealed class SetupForm : Form
             _lblTitle.Text = $"UncheckyNg {SetupEngine.AppVersion}";
             _lblSubtitle.Text = "Clean-room installer offer guard — no DLL injection, no telemetry";
             _btnLang.Text = "RU";
+            _lblRuntime.Text = _runtimeStatus.IsInstalled
+                ? $"✓ Microsoft .NET 10 Desktop Runtime (x64): installed (v{_runtimeStatus.InstalledVersion})"
+                : "! Microsoft .NET 10 Desktop Runtime (x64): not detected";
             _lblPath.Text = "Installation folder:";
             _btnBrowse.Text = "Browse...";
             _chkStartMenu.Text = "Create Start Menu shortcuts";
