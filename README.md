@@ -42,7 +42,7 @@ Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.micros
 - `src/UncheckyNg.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `OfferWarningForm`, `Localization`) and CLI commands.
 - `installer/UncheckyNg.iss` — native Win32 **Inno Setup 6** installer script (RU/EN localization, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
-- `installer/github-actions-release.yml` — optional GitHub Actions CI/release workflow template (copy to `.github/workflows/release.yml` if desired).
+- `.github/workflows/release.yml` — GitHub Actions CI/release workflow (builds, runs tests, submits binaries and Inno Setup 6 installer to SignPath Foundation, and publishes GitHub Releases on `v*` tags).
 - `src/UncheckyNg.Setup` — optional standalone C# setup library & test harness (`SetupEngine`).
 - `src/UncheckyNg.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
 - `build-installer.ps1` — builds `release\UncheckyNg_Setup.exe`.

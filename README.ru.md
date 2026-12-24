@@ -41,7 +41,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 - `src/UncheckyNg.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNg.App` — GUI в системном трее (`MainForm`, `OfferWarningForm`, `Localization`) и CLI-режимы.
 - `installer/UncheckyNg.iss` — скрипт нативного Win32-установщика **Inno Setup 6** (локализация RU/EN, автопроверка и загрузка `.NET 10 Desktop Runtime` x64, штатное удаление).
-- `installer/github-actions-release.yml` — готовый шаблон GitHub Actions для автосборки и релиза (при желании перенести в `.github/workflows/release.yml`).
+- `.github/workflows/release.yml` — GitHub Actions пайплайн сборки, тестов, подписи через SignPath Foundation и публикации релизов по тегам `v*`.
 - `src/UncheckyNg.Setup` — библиотека установки и тестовый модуль (`SetupEngine`).
 - `src/UncheckyNg.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
 - `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNg_Setup.exe`.
