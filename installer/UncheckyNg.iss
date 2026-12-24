@@ -32,7 +32,7 @@ OutputBaseFilename=UncheckyNg_Setup
 SetupIconFile=..\src\UncheckyNg.App\Assets\uncheckyng.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-Compression=lzma2
+Compression=zip
 SolidCompression=no
 WizardStyle=modern
 CloseApplications=yes
@@ -77,10 +77,7 @@ Name: "hostsblock"; Description: "{cm:TaskHosts}"; GroupDescription: "{cm:Additi
 Name: "cleansysblocks"; Description: "{cm:TaskCleanSysBlocks}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\obj\installer-payload\UncheckyNg.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\obj\installer-payload\rules.default.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\obj\installer-payload\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\obj\installer-payload\README.ru.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\obj\installer-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -26,7 +26,7 @@ $payloadDir = Join-Path $root 'obj\installer-payload'
 $releaseDir = Join-Path $root 'release'
 $scFlag = if ($SelfContained) { 'true' } else { 'false' }
 
-Write-Host "=== 1/2 Publishing UncheckyNg.App (win-x64, single-file, self-contained=$scFlag) ==="
+Write-Host "=== 1/2 Publishing UncheckyNg.App (win-x64, standard multi-file, self-contained=$scFlag) ==="
 if (Test-Path $payloadDir) { Remove-Item -Recurse -Force $payloadDir }
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
@@ -35,8 +35,7 @@ $appArgs = @(
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', $scFlag,
-    '-p:PublishSingleFile=true',
-    '-p:IncludeNativeLibrariesForSelfExtract=true',
+    '-p:PublishSingleFile=false',
     '-p:DebugType=none',
     '-p:DebugSymbols=false',
     '-m:1', '-nr:false',
