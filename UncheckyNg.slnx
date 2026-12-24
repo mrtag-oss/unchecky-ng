@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UncheckyNg.Core/UncheckyNg.Core.csproj" />
+    <Project Path="src/UncheckyNg.App/UncheckyNg.App.csproj" />
+    <Project Path="src/UncheckyNg.Setup/UncheckyNg.Setup.csproj" />
+    <Project Path="src/UncheckyNg.Tests/UncheckyNg.Tests.csproj" />
+  </Folder>
+</Solution>

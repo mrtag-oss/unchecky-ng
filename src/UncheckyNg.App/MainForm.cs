@@ -1,0 +1,1190 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using UncheckyNg.Core;
+
+namespace UncheckyNg.App;
+
+public sealed class MainForm : Form
+{
+    private const uint MSGFLT_ALLOW = 1;
+    private static readonly int WmTaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+
+    private readonly string _rulesPath;
+    private RulesConfig _rules;
+    private AppSettings _settings;
+    private InstallerClassifier _classifier;
+    private WindowScanner _scanner;
+    private ProcessBlocker _blocker;
+    private readonly ActivityLog _log;
+    private WatchEngine _engine;
+    private readonly SemaphoreSlim _engineReloadLock = new(1, 1);
+    private UiStrings _t;
+    private bool _allowExit;
+    private bool _suppressBlockCheckEvent;
+    private bool _suppressInitialShow;
+    private System.Windows.Forms.Timer? _trayReadyTimer;
+    private int _trayReadyAttempts;
+    private bool _trayShellSeen;
+
+    private readonly NotifyIcon _trayIcon;
+    private readonly ToolStripMenuItem _trayOpenItem;
+    private readonly ToolStripMenuItem _trayToggleItem;
+    private readonly ToolStripMenuItem _trayRestartAdminItem;
+    private readonly ToolStripMenuItem _trayExitItem;
+    private bool _lastBalloonNeedsAdmin;
+
+    private TabControl _tabs = null!;
+    private TabPage _tabOverview = null!;
+    private TabPage _tabBlocks = null!;
+    private TabPage _tabHosts = null!;
+    private TabPage _tabRules = null!;
+    private TabPage _tabSettings = null!;
+
+    private Label _statusBanner = null!;
+    private Label _statsLabel = null!;
+    private Button _btnToggle = null!;
+    private Button _btnScanNow = null!;
+    private Button _btnClearLog = null!;
+    private Button _btnRestartAdmin = null!;
+    private ListView _logView = null!;
+    private ColumnHeader _colLogTime = null!;
+    private ColumnHeader _colLogProcess = null!;
+    private ColumnHeader _colLogAction = null!;
+    private ColumnHeader _colLogControl = null!;
+    private ColumnHeader _colLogResult = null!;
+
+    private Label _lblBlocksDesc = null!;
+    private ListView _blocksView = null!;
+    private ColumnHeader _colBlockName = null!;
+    private ColumnHeader _colBlockProcesses = null!;
+    private ColumnHeader _colBlockPaths = null!;
+    private TextBox _sysBlocksBox = null!;
+    private Button _btnBlockAddFile = null!;
+    private Button _btnBlockRemove = null!;
+    private Button _btnCleanSysBlocks = null!;
+    private Button _btnRefreshSysBlocks = null!;
+
+    private Label _lblHostsDesc = null!;
+    private Label _hostsStatusLabel = null!;
+    private Label _lblHostsPreview = null!;
+    private TextBox _hostsPreviewBox = null!;
+    private Button _btnHostsApply = null!;
+    private Button _btnHostsRemove = null!;
+    private Button _btnHostsRefresh = null!;
+
+    private Label _lblRulesHint = null!;
+    private TextBox _rulesBox = null!;
+    private Button _btnRulesOpen = null!;
+    private Button _btnRulesReload = null!;
+    private Button _btnRulesReset = null!;
+
+    private CheckBox _chkDryRun = null!;
+    private CheckBox _chkNotifications = null!;
+    private CheckBox _chkWarnOnRecheck = null!;
+    private CheckBox _chkStartMinimized = null!;
+    private CheckBox _chkStartWithWindows = null!;
+    private readonly Dictionary<string, OfferWarningForm> _openRecheckWarnings = new(StringComparer.Ordinal);
+    private Label _lblInterval = null!;
+    private Label _lblLanguage = null!;
+    private Label _lblExclusions = null!;
+    private NumericUpDown _numInterval = null!;
+    private ComboBox _cmbLang = null!;
+    private TextBox _txtExclusions = null!;
+    private Button _btnSaveSettings = null!;
+
+    public MainForm(bool forceMinimized)
+    {
+        _rulesPath = RulesStore.GetDefaultRulesPath();
+        _rules = RulesStore.LoadOrCreate(_rulesPath);
+        _settings = SettingsStore.Load();
+        _t = UiStrings.For(_settings.Language);
+        _classifier = new InstallerClassifier(_rules);
+        _scanner = new WindowScanner(_classifier);
+        _blocker = new ProcessBlocker(_rules.BlockedApps);
+        _log = new ActivityLog();
+        _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
+        _engine.EventDetected += OnScanEventDetected;
+
+        var menu = new ContextMenuStrip();
+        _trayOpenItem = new ToolStripMenuItem(_t.TrayOpen, null, (_, _) => ShowAndActivate());
+        _trayToggleItem = new ToolStripMenuItem(_settings.ProtectionEnabled ? _t.BtnPause : _t.BtnResume, null, (_, _) => ToggleProtection());
+        _trayRestartAdminItem = new ToolStripMenuItem(_t.TrayRestartAdmin, null, (_, _) => RestartAsAdministrator())
+        {
+            Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated
+        };
+        _trayExitItem = new ToolStripMenuItem(_t.TrayExit, null, (_, _) => ExitApp());
+        menu.Items.AddRange([_trayOpenItem, _trayToggleItem, _trayRestartAdminItem, new ToolStripSeparator(), _trayExitItem]);
+
+        _trayIcon = new NotifyIcon
+        {
+            Text = "UncheckyNg",
+            Icon = TrayIconFactory.CreateShieldIcon(_settings.ProtectionEnabled, _settings.DryRun),
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => ShowAndActivate();
+        _trayIcon.BalloonTipClicked += (_, _) =>
+        {
+            if (_lastBalloonNeedsAdmin && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
+                RestartAsAdministrator();
+            else
+                ShowAndActivate();
+        };
+
+        _suppressInitialShow = forceMinimized || _settings.StartMinimized;
+        if (_suppressInitialShow)
+            ShowInTaskbar = false;
+
+        BuildUi();
+        RefreshRulesPreview();
+        ApplyLocalization();
+
+        // Ensure window handle exists before WatchEngine starts so BeginInvoke and
+        // TaskbarCreated notifications work immediately even when starting hidden to tray.
+        _ = Handle;
+
+        _engine.Start();
+
+        // If started at logon or before Explorer's taskbar is ready, ensure tray icon re-registers.
+        if (forceMinimized || FindWindow("Shell_TrayWnd", null) == 0)
+            StartTrayReadinessWatch();
+
+        // Auto-repair legacy elevated scheduled task if it has broken battery/72h defaults.
+        var currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
+        _ = Task.Run(() => StartupManager.EnsureElevatedTaskHealthy(currentExe));
+    }
+
+    private void BuildUi()
+    {
+        Text = _t.AppTitle;
+        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(760, 520);
+        Size = new Size(880, 580);
+        Icon = TrayIconFactory.CreateShieldIcon(true, false);
+
+        _tabs = new TabControl { Dock = DockStyle.Fill };
+        _tabOverview = BuildOverviewTab();
+        _tabBlocks = BuildBlocksTab();
+        _tabHosts = BuildHostsTab();
+        _tabRules = BuildRulesTab();
+        _tabSettings = BuildSettingsTab();
+        _tabs.TabPages.AddRange([_tabOverview, _tabBlocks, _tabHosts, _tabRules, _tabSettings]);
+        Controls.Add(_tabs);
+    }
+
+    private TabPage BuildOverviewTab()
+    {
+        var page = new TabPage(_t.TabOverview) { Padding = new Padding(10) };
+
+        _statusBanner = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 40,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(12, 0, 12, 0),
+            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
+            ForeColor = Color.White,
+            BackColor = Color.FromArgb(24, 150, 96)
+        };
+
+        var actionBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(0, 8, 0, 4),
+            WrapContents = true
+        };
+
+        _btnToggle = CreateAutoButton(_t.BtnPause);
+        _btnToggle.Click += (_, _) => ToggleProtection();
+
+        _btnScanNow = CreateAutoButton(_t.BtnScanNow);
+        _btnScanNow.Click += (_, _) => RunManualScan();
+
+        _btnClearLog = CreateAutoButton(_t.BtnClearLog);
+        _btnClearLog.Click += (_, _) =>
+        {
+            _log.Clear();
+            LoadEventsToList();
+        };
+
+        _btnRestartAdmin = CreateAutoButton(_t.BtnRestartAdmin);
+        _btnRestartAdmin.Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated;
+        _btnRestartAdmin.Click += (_, _) => RestartAsAdministrator();
+
+        _statsLabel = new Label
+        {
+            AutoSize = true,
+            Padding = new Padding(12, 7, 0, 0)
+        };
+
+        actionBar.Controls.AddRange([_btnToggle, _btnScanNow, _btnClearLog, _btnRestartAdmin, _statsLabel]);
+
+        _logView = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            FullRowSelect = true,
+            GridLines = true
+        };
+        _colLogTime = _logView.Columns.Add(_t.ColTime, 90);
+        _colLogProcess = _logView.Columns.Add(_t.ColProcess, 130);
+        _colLogAction = _logView.Columns.Add(_t.ColAction, 145);
+        _colLogControl = _logView.Columns.Add(_t.ColControl, 330);
+        _colLogResult = _logView.Columns.Add(_t.ColResult, 110);
+
+        page.Controls.Add(_logView);
+        page.Controls.Add(actionBar);
+        page.Controls.Add(_statusBanner);
+        return page;
+    }
+
+    private TabPage BuildBlocksTab()
+    {
+        var page = new TabPage(_t.TabBlocks) { Padding = new Padding(12) };
+
+        _lblBlocksDesc = new Label
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            MaximumSize = new Size(820, 0),
+            Padding = new Padding(0, 0, 0, 6),
+            Text = _t.BlocksDescription
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Padding = new Padding(0, 4, 0, 6)
+        };
+
+        _btnBlockAddFile = CreateAutoButton(_t.BlocksAddFile);
+        _btnBlockAddFile.Click += (_, _) => AddBlockedFileDialog();
+
+        _btnBlockRemove = CreateAutoButton(_t.BlocksRemoveRule);
+        _btnBlockRemove.Click += (_, _) => RemoveSelectedBlockRule();
+
+        _btnCleanSysBlocks = CreateAutoButton(_t.BlocksCleanSystem);
+        _btnCleanSysBlocks.Click += (_, _) => CleanSystemBlocks();
+
+        _btnRefreshSysBlocks = CreateAutoButton(_t.BlocksRefreshSystem);
+        _btnRefreshSysBlocks.Click += (_, _) => RefreshSystemBlocksBox();
+
+        buttons.Controls.AddRange([_btnBlockAddFile, _btnBlockRemove, _btnCleanSysBlocks, _btnRefreshSysBlocks]);
+
+        _blocksView = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            CheckBoxes = true,
+            FullRowSelect = true,
+            GridLines = true
+        };
+        _colBlockName = _blocksView.Columns.Add(_t.BlocksColName, 230);
+        _colBlockProcesses = _blocksView.Columns.Add(_t.BlocksColProcesses, 260);
+        _colBlockPaths = _blocksView.Columns.Add(_t.BlocksColPaths, 320);
+        _blocksView.ItemChecked += OnBlockRuleItemChecked;
+
+        _sysBlocksBox = new TextBox
+        {
+            Dock = DockStyle.Bottom,
+            Height = 120,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Font = new Font("Consolas", 9f)
+        };
+
+        page.Controls.Add(_blocksView);
+        page.Controls.Add(_sysBlocksBox);
+        page.Controls.Add(buttons);
+        page.Controls.Add(_lblBlocksDesc);
+        return page;
+    }
+
+    private TabPage BuildHostsTab()
+    {
+        var page = new TabPage(_t.TabHosts) { Padding = new Padding(12) };
+
+        _lblHostsDesc = new Label
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            MaximumSize = new Size(820, 0),
+            Padding = new Padding(0, 0, 0, 6),
+            Text = _t.HostsDescription
+        };
+
+        _hostsStatusLabel = new Label
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Font = new Font(Font.FontFamily, 9.5f),
+            Padding = new Padding(0, 4, 0, 8)
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Padding = new Padding(0, 2, 0, 6)
+        };
+        _btnHostsApply = CreateAutoButton(_t.HostsApply);
+        _btnHostsApply.Click += (_, _) => ApplyHostsBlock();
+        _btnHostsRemove = CreateAutoButton(_t.HostsRemove);
+        _btnHostsRemove.Click += (_, _) => RemoveHostsBlock();
+        _btnHostsRefresh = CreateAutoButton(_t.HostsRefresh);
+        _btnHostsRefresh.Click += (_, _) => RefreshHostsTab();
+        buttons.Controls.AddRange([_btnHostsApply, _btnHostsRemove, _btnHostsRefresh]);
+
+        _lblHostsPreview = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 22,
+            Text = _t.HostsPreview + ":"
+        };
+
+        _hostsPreviewBox = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Font = new Font("Consolas", 9.5f)
+        };
+
+        page.Controls.Add(_hostsPreviewBox);
+        page.Controls.Add(_lblHostsPreview);
+        page.Controls.Add(buttons);
+        page.Controls.Add(_hostsStatusLabel);
+        page.Controls.Add(_lblHostsDesc);
+        return page;
+    }
+
+    private TabPage BuildRulesTab()
+    {
+        var page = new TabPage(_t.TabRules) { Padding = new Padding(12) };
+
+        _lblRulesHint = new Label
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            MaximumSize = new Size(820, 0),
+            Padding = new Padding(0, 0, 0, 6),
+            Text = $"{_t.RulesHint} ({_rulesPath})"
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Padding = new Padding(0, 2, 0, 6)
+        };
+        _btnRulesOpen = CreateAutoButton(_t.RulesOpenFile);
+        _btnRulesOpen.Click += (_, _) =>
+        {
+            try
+            {
+                RulesStore.Save(_rules, _rulesPath);
+                Process.Start(new ProcessStartInfo(_rulesPath) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+
+        _btnRulesReload = CreateAutoButton(_t.RulesReload);
+        _btnRulesReload.Click += (_, _) => ReloadRules();
+
+        _btnRulesReset = CreateAutoButton(_t.RulesExportDefault);
+        _btnRulesReset.Click += (_, _) =>
+        {
+            var fresh = DefaultRules.Create();
+            RulesStore.Save(fresh, _rulesPath);
+            ReloadRules();
+        };
+
+        buttons.Controls.AddRange([_btnRulesOpen, _btnRulesReload, _btnRulesReset]);
+
+        _rulesBox = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Font = new Font("Consolas", 9f)
+        };
+
+        page.Controls.Add(_rulesBox);
+        page.Controls.Add(buttons);
+        page.Controls.Add(_lblRulesHint);
+        return page;
+    }
+
+    private TabPage BuildSettingsTab()
+    {
+        var page = new TabPage(_t.TabSettings) { Padding = new Padding(16) };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            AutoSize = true
+        };
+
+        _chkDryRun = new CheckBox { Text = _t.ChkDryRun, AutoSize = true, Checked = _settings.DryRun };
+        _chkNotifications = new CheckBox { Text = _t.ChkNotifications, AutoSize = true, Checked = _settings.ShowNotifications };
+        _chkWarnOnRecheck = new CheckBox { Text = _t.ChkWarnOnRecheck, AutoSize = true, Checked = _settings.WarnOnRecheck };
+        _chkStartMinimized = new CheckBox { Text = _t.ChkStartMinimized, AutoSize = true, Checked = _settings.StartMinimized };
+        _chkStartWithWindows = new CheckBox { Text = _t.ChkStartWithWindows, AutoSize = true, Checked = StartupManager.IsEnabled() };
+
+        var intervalPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 4) };
+        _lblInterval = new Label { Text = _t.LblInterval, AutoSize = true, Padding = new Padding(0, 4, 8, 0) };
+        intervalPanel.Controls.Add(_lblInterval);
+        _numInterval = new NumericUpDown
+        {
+            Minimum = 250,
+            Maximum = 5000,
+            Increment = 50,
+            Value = Math.Clamp(_settings.ScanIntervalMs, 250, 5000),
+            Width = 90
+        };
+        intervalPanel.Controls.Add(_numInterval);
+
+        var langPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 4, 0, 8) };
+        _lblLanguage = new Label { Text = _t.LblLanguage, AutoSize = true, Padding = new Padding(0, 4, 8, 0) };
+        langPanel.Controls.Add(_lblLanguage);
+        _cmbLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+        _cmbLang.Items.AddRange(["ru", "en"]);
+        _cmbLang.SelectedItem = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+        langPanel.Controls.Add(_cmbLang);
+
+        _lblExclusions = new Label { Text = _t.LblExclusions, AutoSize = true, Padding = new Padding(0, 6, 0, 4) };
+        _txtExclusions = new TextBox
+        {
+            Multiline = true,
+            Width = 420,
+            Height = 140,
+            ScrollBars = ScrollBars.Vertical,
+            Text = string.Join(Environment.NewLine, _settings.UserExcludedProcesses)
+        };
+
+        _btnSaveSettings = CreateAutoButton(_t.BtnSaveSettings);
+        _btnSaveSettings.Margin = new Padding(0, 12, 0, 0);
+        _btnSaveSettings.Click += (_, _) => SaveSettings();
+
+        layout.Controls.AddRange([
+            _chkDryRun,
+            _chkNotifications,
+            _chkWarnOnRecheck,
+            _chkStartMinimized,
+            _chkStartWithWindows,
+            intervalPanel,
+            langPanel,
+            _lblExclusions,
+            _txtExclusions,
+            _btnSaveSettings
+        ]);
+
+        page.Controls.Add(layout);
+        return page;
+    }
+
+    private void ToggleProtection()
+    {
+        _settings.ProtectionEnabled = !_settings.ProtectionEnabled;
+        SettingsStore.Save(_settings);
+        UpdateStatusUi();
+    }
+
+    private void RunManualScan()
+    {
+        var events = new List<ScanEvent>();
+        events.AddRange(_blocker.ScanAndBlockOnce(_settings.DryRun));
+        events.AddRange(_scanner.ScanOnce(_settings.DryRun, _settings.UserExcludedProcesses));
+        foreach (var ev in events)
+        {
+            _log.Add(ev);
+            OnScanEventDetected(ev);
+        }
+
+        if (events.Count == 0)
+            MessageBox.Show(this, _t.ScanNoMatches, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        else
+            MessageBox.Show(this, string.Format(_t.ScanDoneFormat, events.Count), _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void OnScanEventDetected(ScanEvent ev)
+    {
+        if (IsDisposed || !IsHandleCreated)
+            return;
+
+        BeginInvoke(() =>
+        {
+            LoadEventsToList();
+            if (_settings.ShowNotifications)
+            {
+                _lastBalloonNeedsAdmin = ev.RequiresElevation;
+                var controlText = _t.FormatEventControlText(ev);
+                var text = ev.RequiresElevation
+                    ? $"{_t.BalloonNeedAdmin}{ev.ProcessName}"
+                    : $"{(ev.Action switch
+                    {
+                        ControlAction.Uncheck => _t.BalloonUnchecked,
+                        ControlAction.SelectCustomOption => _t.BalloonCustom,
+                        ControlAction.BlockProcess => _t.BalloonBlocked,
+                        ControlAction.WarnRechecked => _t.BalloonRechecked,
+                        ControlAction.WarnCustomReverted => _t.BalloonCustomReverted,
+                        _ => _t.BalloonWarn
+                    })}{controlText}";
+                var isWarningAction = ev.Action is ControlAction.Warn or ControlAction.WarnRechecked or ControlAction.WarnCustomReverted;
+                _trayIcon.ShowBalloonTip(
+                    ev.RequiresElevation || ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted ? 5000 : 3500,
+                    _t.BalloonTitle,
+                    text,
+                    isWarningAction || ev.RequiresElevation
+                        ? ToolTipIcon.Warning
+                        : ToolTipIcon.Info);
+            }
+
+            if (ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted && _settings.WarnOnRecheck)
+                ShowRecheckWarningPopup(ev);
+        });
+    }
+
+    private void ShowRecheckWarningPopup(ScanEvent ev)
+    {
+        if (IsDisposed || _allowExit)
+            return;
+
+        var key = ev.ControlKey ?? $"{ev.ProcessId}:{ev.ControlText}";
+        if (_openRecheckWarnings.TryGetValue(key, out var existing) && !existing.IsDisposed)
+        {
+            existing.ApplyLocalization(_t);
+            return;
+        }
+
+        var popup = new OfferWarningForm(
+            ev,
+            _t,
+            () => _scanner.TryRestoreTrackedControl(ev.ControlKey),
+            _openRecheckWarnings.Count);
+        popup.FormClosed += (_, _) => _openRecheckWarnings.Remove(key);
+        _openRecheckWarnings[key] = popup;
+        popup.Show();
+    }
+
+    private void LoadEventsToList()
+    {
+        var events = _log.GetEvents();
+        _logView.BeginUpdate();
+        _logView.Items.Clear();
+        foreach (var ev in events)
+        {
+            var actionText = ev.Action switch
+            {
+                ControlAction.Uncheck => _t.ActionUncheck,
+                ControlAction.SelectCustomOption => _t.ActionCustom,
+                ControlAction.BlockProcess => _t.ActionBlock,
+                ControlAction.WarnRechecked => _t.ActionWarnRechecked,
+                ControlAction.WarnCustomReverted => _t.ActionWarnCustomReverted,
+                _ => _t.ActionWarn
+            };
+            var resultText = ev.RequiresElevation
+                ? _t.ResultNeedAdmin
+                : ev.DryRun
+                    ? _t.ResultDryRun
+                    : ev.Action is ControlAction.Warn or ControlAction.WarnRechecked or ControlAction.WarnCustomReverted
+                        ? _t.ResultWarnOnly
+                        : ev.Applied
+                            ? _t.ResultApplied
+                            : _t.ResultSkipped;
+
+            var item = new ListViewItem([
+                ev.Timestamp.LocalDateTime.ToString("HH:mm:ss"),
+                ev.ProcessName,
+                actionText,
+                _t.FormatEventControlText(ev),
+                resultText
+            ]);
+            item.ToolTipText = $"{ev.WindowTitle}\n{ev.Reason}";
+            _logView.Items.Add(item);
+        }
+        _logView.EndUpdate();
+        _statsLabel.Text = $"{_t.StatHandledPrefix}{events.Count}";
+    }
+
+    private void UpdateStatusUi()
+    {
+        if (!_settings.ProtectionEnabled)
+        {
+            _statusBanner.Text = _t.StatusPaused;
+            _statusBanner.BackColor = Color.FromArgb(110, 118, 129);
+            _btnToggle.Text = _t.BtnResume;
+            _trayToggleItem.Text = _t.BtnResume;
+        }
+        else if (_settings.DryRun)
+        {
+            _statusBanner.Text = _t.StatusDryRun;
+            _statusBanner.BackColor = Color.FromArgb(201, 118, 22);
+            _btnToggle.Text = _t.BtnPause;
+            _trayToggleItem.Text = _t.BtnPause;
+        }
+        else if (!ProcessPrivilegeHelper.IsCurrentProcessElevated)
+        {
+            _statusBanner.Text = _t.StatusLimitedNoAdmin;
+            _statusBanner.BackColor = Color.FromArgb(186, 114, 18);
+            _btnToggle.Text = _t.BtnPause;
+            _trayToggleItem.Text = _t.BtnPause;
+        }
+        else
+        {
+            _statusBanner.Text = _t.StatusActiveAdmin;
+            _statusBanner.BackColor = Color.FromArgb(24, 150, 96);
+            _btnToggle.Text = _t.BtnPause;
+            _trayToggleItem.Text = _t.BtnPause;
+        }
+
+        var oldIcon = _trayIcon.Icon;
+        _trayIcon.Icon = TrayIconFactory.CreateShieldIcon(_settings.ProtectionEnabled, _settings.DryRun);
+        oldIcon?.Dispose();
+    }
+
+    private void RefreshHostsTab()
+    {
+        var st = HostsManager.GetStatus(_rules.HostsBlockDomains);
+        var errLine = string.IsNullOrEmpty(st.Error) ? string.Empty : $"\r\n{_t.HostsErrorPrefix}{st.Error}";
+        _hostsStatusLabel.Text = string.Format(
+            _t.HostsStatusFormat,
+            st.HostsPath,
+            st.BlockPresent ? (st.UpToDate ? _t.HostsStateUpToDate : _t.HostsStateOutdated) : _t.HostsStateNotInstalled,
+            st.ManagedDomainCount,
+            st.ExpectedDomainCount,
+            st.CanWrite ? _t.HostsWriteYes : _t.HostsWriteNoAdmin,
+            errLine);
+
+        _hostsPreviewBox.Text = HostsManager.BuildUpdatedContent(string.Empty, _rules.HostsBlockDomains);
+    }
+
+    private void ApplyHostsBlock()
+    {
+        try
+        {
+            HostsManager.Apply(_rules.HostsBlockDomains);
+            RefreshHostsTab();
+            MessageBox.Show(this, _t.HostsUpdated, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var msg = ProcessPrivilegeHelper.IsCurrentProcessElevated
+                ? _t.HostsWriteBlockedAdmin + ex.Message
+                : _t.HostsAdminNeeded;
+            MessageBox.Show(this, msg, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void RemoveHostsBlock()
+    {
+        try
+        {
+            HostsManager.Remove();
+            RefreshHostsTab();
+            MessageBox.Show(this, _t.HostsRemoved, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var msg = ProcessPrivilegeHelper.IsCurrentProcessElevated
+                ? _t.HostsWriteBlockedAdmin + ex.Message
+                : _t.HostsAdminNeeded;
+            MessageBox.Show(this, msg, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void RefreshBlocksTab()
+    {
+        _suppressBlockCheckEvent = true;
+        try
+        {
+            _blocksView.BeginUpdate();
+            _blocksView.Items.Clear();
+            foreach (var rule in _rules.BlockedApps)
+            {
+                var detailParts = new List<string>();
+                if (rule.PathPatterns.Count > 0)
+                    detailParts.Add(string.Join("; ", rule.PathPatterns));
+                var peParts = (rule.PublisherPatterns ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Take(1)
+                    .Concat((rule.ProductPatterns ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Take(1))
+                    .Concat((rule.OriginalFileNames ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Take(1))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (peParts.Count > 0)
+                    detailParts.Add("PE: " + string.Join(", ", peParts));
+
+                var item = new ListViewItem([
+                    _t.FormatBlockedRuleName(rule),
+                    string.Join(", ", rule.ProcessNames),
+                    string.Join(" | ", detailParts)
+                ])
+                {
+                    Checked = rule.Enabled,
+                    Tag = rule
+                };
+                _blocksView.Items.Add(item);
+            }
+            _blocksView.EndUpdate();
+        }
+        finally
+        {
+            _suppressBlockCheckEvent = false;
+        }
+
+        RefreshSystemBlocksBox();
+    }
+
+    private void RefreshSystemBlocksBox()
+    {
+        var st = SystemBlockCleaner.GetStatus(_rules.BlockedApps);
+        if (st.TotalCount == 0)
+        {
+            _sysBlocksBox.Text = _t.BlocksSysCleanNone;
+            return;
+        }
+
+        var lines = new List<string> { string.Format(_t.BlocksSysFoundHeader, st.TotalCount) };
+        foreach (var e in st.DisallowRunEntries) lines.Add($"  [DisallowRun] {e}");
+        foreach (var e in st.AppLockerPublisherRules) lines.Add($"  [AppLocker]   {e}");
+        foreach (var e in st.DisallowedCertificates) lines.Add($"  [Cert]        {e}");
+        foreach (var e in st.ZoneBlockedFiles) lines.Add($"  [Zone.Id]     {e}");
+        _sysBlocksBox.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    private async void OnBlockRuleItemChecked(object? sender, ItemCheckedEventArgs e)
+    {
+        if (_suppressBlockCheckEvent || !_blocksView.IsHandleCreated || e.Item.Tag is not BlockedAppRule rule)
+            return;
+
+        // WinForms fires ItemChecked for every pre-checked item when the tab's ListView handle is first created.
+        // Ignore no-op notifications where the checkbox state already matches rule.Enabled.
+        if (rule.Enabled == e.Item.Checked)
+            return;
+
+        rule.Enabled = e.Item.Checked;
+        await SaveAndRestartBlockRulesAsync();
+    }
+
+    private async void AddBlockedFileDialog()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = _t.BlocksAddFileTitle,
+            Filter = _t.BlocksFileDialogFilter,
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        var fullPath = dlg.FileName;
+        var fileName = Path.GetFileName(fullPath);
+        var isMsi = fullPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+
+        var origNames = new List<string>();
+        var productPatterns = new List<string>();
+        if (!isMsi && BinaryMetadataInspector.Inspect(fullPath, includeAuthenticode: false) is { } meta)
+        {
+            if (BinaryMetadataInspector.IsSpecificOriginalFileName(meta.OriginalFileName))
+                origNames.Add(meta.OriginalFileName);
+            if (BinaryMetadataInspector.IsSpecificProductName(meta.ProductName))
+                productPatterns.Add(meta.ProductName);
+        }
+
+        var newRule = new BlockedAppRule
+        {
+            Id = $"custom-{Guid.NewGuid():N}",
+            Name = fileName,
+            Enabled = true,
+            ProcessNames = isMsi ? [] : [fileName],
+            PathPatterns = [fullPath],
+            CommandLinePatterns = isMsi ? [$@"(?:^|[\s""'\\]){System.Text.RegularExpressions.Regex.Escape(fileName)}(?=$|[\s""'])"] : [],
+            WindowTitlePatterns = [],
+            PublisherPatterns = [],
+            ProductPatterns = productPatterns,
+            OriginalFileNames = origNames
+        };
+
+        _rules.BlockedApps.Add(newRule);
+        await SaveAndRestartBlockRulesAsync();
+        RefreshBlocksTab();
+    }
+
+    private async void RemoveSelectedBlockRule()
+    {
+        if (_blocksView.SelectedItems.Count == 0)
+            return;
+
+        var selected = _blocksView.SelectedItems.Cast<ListViewItem>()
+            .Select(i => i.Tag as BlockedAppRule)
+            .Where(r => r is not null)
+            .ToList();
+
+        foreach (var r in selected)
+            _rules.BlockedApps.Remove(r!);
+
+        await SaveAndRestartBlockRulesAsync();
+        RefreshBlocksTab();
+    }
+
+    private void CleanSystemBlocks()
+    {
+        var res = SystemBlockCleaner.RemoveAll(_rules.BlockedApps);
+        RefreshSystemBlocksBox();
+
+        if (res.AccessDeniedCount > 0 && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
+        {
+            MessageBox.Show(this, _t.BlocksSysAdminNeeded, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var summary = string.Format(_t.BlocksSysDoneFormat, res.RemovedCount, res.AccessDeniedCount);
+        var detail = res.Details.Count > 0 ? "\r\n\r\n" + string.Join("\r\n", res.Details) : string.Empty;
+        MessageBox.Show(this, summary + detail, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async Task SaveAndRestartBlockRulesAsync()
+    {
+        await _engineReloadLock.WaitAsync();
+        try
+        {
+            RulesStore.Save(_rules, _rulesPath);
+            await _engine.StopAsync();
+            _blocker = new ProcessBlocker(_rules.BlockedApps);
+            _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
+            _engine.EventDetected += OnScanEventDetected;
+            _engine.Start();
+            RefreshRulesPreview();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _engineReloadLock.Release();
+        }
+    }
+
+    private static Button CreateAutoButton(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        MinimumSize = new Size(0, 30),
+        Padding = new Padding(8, 2, 8, 2),
+        Margin = new Padding(0, 0, 6, 4)
+    };
+
+    private void RefreshRulesPreview()
+    {
+        _rulesBox.Text = JsonSerializer.Serialize(_rules, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private async void ReloadRules()
+    {
+        await _engineReloadLock.WaitAsync();
+        try
+        {
+            await _engine.StopAsync();
+            _rules = RulesStore.LoadOrCreate(_rulesPath);
+            _classifier = new InstallerClassifier(_rules);
+            _scanner = new WindowScanner(_classifier);
+            _blocker = new ProcessBlocker(_rules.BlockedApps);
+            _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
+            _engine.EventDetected += OnScanEventDetected;
+            _engine.Start();
+            RefreshBlocksTab();
+            RefreshRulesPreview();
+            RefreshHostsTab();
+            MessageBox.Show(this, _t.RulesReloaded, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _engineReloadLock.Release();
+        }
+    }
+
+    private void SaveSettings()
+    {
+        var newLang = _cmbLang.SelectedItem?.ToString() ?? "ru";
+        _settings.DryRun = _chkDryRun.Checked;
+        _settings.ShowNotifications = _chkNotifications.Checked;
+        _settings.WarnOnRecheck = _chkWarnOnRecheck.Checked;
+        _settings.StartMinimized = _chkStartMinimized.Checked;
+        _settings.ScanIntervalMs = (int)_numInterval.Value;
+        _settings.Language = newLang;
+        _settings.UserExcludedProcesses = _txtExclusions.Lines
+            .Select(l => InstallerClassifier.NormalizeProcessName(l))
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        SettingsStore.Save(_settings);
+
+        try
+        {
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            StartupManager.SetEnabled(_chkStartWithWindows.Checked, exePath);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        SetLanguage(newLang);
+        MessageBox.Show(this, _t.SettingsSaved, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    public void SetLanguage(string language)
+    {
+        _settings.Language = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+        _t = UiStrings.For(_settings.Language);
+        if (_cmbLang is not null)
+            _cmbLang.SelectedItem = _settings.Language;
+        ApplyLocalization();
+    }
+
+    private void ApplyLocalization()
+    {
+        Text = _t.AppTitle;
+
+        _trayOpenItem.Text = _t.TrayOpen;
+        _trayRestartAdminItem.Text = _t.TrayRestartAdmin;
+        _trayExitItem.Text = _t.TrayExit;
+
+        _tabOverview.Text = _t.TabOverview;
+        _tabBlocks.Text = _t.TabBlocks;
+        _tabHosts.Text = _t.TabHosts;
+        _tabRules.Text = _t.TabRules;
+        _tabSettings.Text = _t.TabSettings;
+
+        _btnScanNow.Text = _t.BtnScanNow;
+        _btnClearLog.Text = _t.BtnClearLog;
+        _btnRestartAdmin.Text = _t.BtnRestartAdmin;
+        _colLogTime.Text = _t.ColTime;
+        _colLogProcess.Text = _t.ColProcess;
+        _colLogAction.Text = _t.ColAction;
+        _colLogControl.Text = _t.ColControl;
+        _colLogResult.Text = _t.ColResult;
+
+        _lblBlocksDesc.Text = _t.BlocksDescription;
+        _btnBlockAddFile.Text = _t.BlocksAddFile;
+        _btnBlockRemove.Text = _t.BlocksRemoveRule;
+        _btnCleanSysBlocks.Text = _t.BlocksCleanSystem;
+        _btnRefreshSysBlocks.Text = _t.BlocksRefreshSystem;
+        _colBlockName.Text = _t.BlocksColName;
+        _colBlockProcesses.Text = _t.BlocksColProcesses;
+        _colBlockPaths.Text = _t.BlocksColPaths;
+
+        _lblHostsDesc.Text = _t.HostsDescription;
+        _btnHostsApply.Text = _t.HostsApply;
+        _btnHostsRemove.Text = _t.HostsRemove;
+        _btnHostsRefresh.Text = _t.HostsRefresh;
+        _lblHostsPreview.Text = _t.HostsPreview + ":";
+
+        _lblRulesHint.Text = $"{_t.RulesHint} ({_rulesPath})";
+        _btnRulesOpen.Text = _t.RulesOpenFile;
+        _btnRulesReload.Text = _t.RulesReload;
+        _btnRulesReset.Text = _t.RulesExportDefault;
+
+        _chkDryRun.Text = _t.ChkDryRun;
+        _chkNotifications.Text = _t.ChkNotifications;
+        _chkWarnOnRecheck.Text = _t.ChkWarnOnRecheck;
+        _chkStartMinimized.Text = _t.ChkStartMinimized;
+        _chkStartWithWindows.Text = _t.ChkStartWithWindows;
+        _lblInterval.Text = _t.LblInterval;
+        _lblLanguage.Text = _t.LblLanguage;
+        _lblExclusions.Text = _t.LblExclusions;
+        _btnSaveSettings.Text = _t.BtnSaveSettings;
+
+        foreach (var popup in _openRecheckWarnings.Values.ToList())
+        {
+            if (!popup.IsDisposed)
+                popup.ApplyLocalization(_t);
+        }
+
+        LoadEventsToList();
+        RefreshBlocksTab();
+        RefreshHostsTab();
+        UpdateStatusUi();
+    }
+
+    internal void ShowAndActivate()
+    {
+        _suppressInitialShow = false;
+        ShowInTaskbar = true;
+        if (!Visible)
+            Show();
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // Allow Medium-integrity explorer.exe to broadcast TaskbarCreated to elevated UncheckyNg.
+        if (WmTaskbarCreated != 0)
+        {
+            try { ChangeWindowMessageFilterEx(Handle, (uint)WmTaskbarCreated, MSGFLT_ALLOW, 0); }
+            catch { }
+        }
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (_suppressInitialShow && value)
+        {
+            _suppressInitialShow = false;
+            if (!IsHandleCreated)
+                CreateHandle();
+            base.SetVisibleCore(false);
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (WmTaskbarCreated != 0 && m.Msg == WmTaskbarCreated && !_allowExit && !IsDisposed)
+            RefreshTrayIcon();
+
+        base.WndProc(ref m);
+    }
+
+    private void StartTrayReadinessWatch()
+    {
+        _trayReadyTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+        _trayReadyTimer.Tick += (_, _) =>
+        {
+            _trayReadyAttempts++;
+            if (_allowExit || IsDisposed || _trayReadyAttempts > 30)
+            {
+                StopTrayReadinessWatch();
+                return;
+            }
+
+            if (FindWindow("Shell_TrayWnd", null) != 0)
+            {
+                RefreshTrayIcon();
+                if (_trayShellSeen)
+                    StopTrayReadinessWatch();
+                else
+                    _trayShellSeen = true;
+            }
+        };
+        _trayReadyTimer.Start();
+    }
+
+    private void StopTrayReadinessWatch()
+    {
+        if (_trayReadyTimer is null)
+            return;
+        _trayReadyTimer.Stop();
+        _trayReadyTimer.Dispose();
+        _trayReadyTimer = null;
+    }
+
+    private void RefreshTrayIcon()
+    {
+        if (_allowExit || IsDisposed)
+            return;
+        try
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Visible = true;
+        }
+        catch { }
+    }
+
+    private void RestartAsAdministrator()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            var args = Visible ? "--elevated-restart" : "--elevated-restart --minimized";
+            Process.Start(new ProcessStartInfo(exePath, args)
+            {
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+            ExitApp();
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // User cancelled UAC prompt.
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ExitApp()
+    {
+        _allowExit = true;
+        _trayIcon.Visible = false;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+            return;
+        }
+
+        foreach (var popup in _openRecheckWarnings.Values.ToList())
+        {
+            try { if (!popup.IsDisposed) popup.Close(); } catch { }
+        }
+        _openRecheckWarnings.Clear();
+
+        StopTrayReadinessWatch();
+        _engine.Dispose();
+        _trayIcon.Dispose();
+        base.OnFormClosing(e);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int RegisterWindowMessage(string lpString);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ChangeWindowMessageFilterEx(nint hWnd, uint msg, uint action, nint pChangeFilterStruct);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint FindWindow(string? lpClassName, string? lpWindowName);
+}

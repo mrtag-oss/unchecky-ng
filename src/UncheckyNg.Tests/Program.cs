@@ -1,0 +1,1397 @@
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using UncheckyNg.App;
+using UncheckyNg.Core;
+using UncheckyNg.Setup;
+
+namespace UncheckyNg.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    [STAThread]
+    private static int Main()
+    {
+        var rules = DefaultRules.Create();
+        var classifier = new InstallerClassifier(rules);
+
+        Console.WriteLine("=== UncheckyNg.Tests ===");
+
+        Test("Installer window matching", () =>
+        {
+            AssertTrue(classifier.IsInstallerWindow(new(1, 100, "foo", "TWizardForm", "MyApp")), "Inno TWizardForm");
+            AssertTrue(classifier.IsInstallerWindow(new(2, 101, "msiexec", "MsiDialogCloseClass", "Tool")), "MSI dialog");
+            AssertTrue(classifier.IsInstallerWindow(new(3, 102, "app_setup", "#32770", "Welcome")), "#32770 with setup process");
+            AssertTrue(classifier.IsInstallerWindow(new(4, 103, "foo", "#32770", "MyApp Setup")), "#32770 with Setup title");
+            AssertTrue(classifier.IsInstallerWindow(new(5, 104, "foo", "#32770", "Установка MyApp")), "#32770 with RU title");
+            AssertFalse(classifier.IsInstallerWindow(new(6, 105, "notepad", "#32770", "Save As")), "Notepad Save As dialog");
+            AssertFalse(classifier.IsInstallerWindow(new(7, 106, "chrome", "Chrome_WidgetWin_1", "Download Setup - Google Chrome")), "Browser excluded");
+            AssertFalse(classifier.IsInstallerWindow(new(8, 107, "uninstall", "TWizardForm", "Uninstall MyApp")), "Uninstaller excluded");
+            AssertFalse(classifier.IsInstallerWindow(new(10, 109, "UncheckyNg_Setup", "WindowsForms10.Window.8.app.0", "Установка UncheckyNg 1.0.0")), "Own setup excluded");
+            AssertFalse(classifier.IsInstallerWindow(new(9, 108, "my_setup", "TWizardForm", "MyApp Setup"), ["my_setup.exe"]), "User exclusion honored");
+        });
+
+        Test("SetupEngine isolated install and uninstall round-trip", () =>
+        {
+            var tmpRoot = Path.Combine(Path.GetTempPath(), $"UncheckyNgSetupTest_{Guid.NewGuid():N}");
+            var payloadSrc = Path.Combine(tmpRoot, "src");
+            var payloadZip = Path.Combine(tmpRoot, "payload.zip");
+            var installDir = Path.Combine(tmpRoot, "installed");
+            Directory.CreateDirectory(payloadSrc);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(payloadSrc, "UncheckyNg.exe"), [0x4D, 0x5A, 0x90, 0x00]);
+                File.WriteAllText(Path.Combine(payloadSrc, "rules.default.json"), "{}");
+                File.WriteAllText(Path.Combine(payloadSrc, "README.md"), "# UncheckyNg");
+                ZipFile.CreateFromDirectory(payloadSrc, payloadZip);
+
+                var res = SetupEngine.Install(new InstallOptions
+                {
+                    InstallDir = installDir,
+                    ExternalPayloadZip = payloadZip,
+                    CreateStartMenuShortcut = false,
+                    CreateDesktopShortcut = false,
+                    EnableAutostart = false,
+                    ApplyHostsBlock = false,
+                    CleanLegacySystemBlocks = false,
+                    LaunchAfterInstall = false,
+                    RegisterInWindows = false,
+                    StopRunningInstances = false
+                });
+
+                AssertEq(3, res.FilesExtracted, "Extracted all 3 payload files");
+                AssertTrue(File.Exists(Path.Combine(installDir, "UncheckyNg.exe")), "UncheckyNg.exe installed");
+                AssertTrue(File.Exists(Path.Combine(installDir, "rules.default.json")), "rules.default.json installed");
+                AssertTrue(File.Exists(Path.Combine(installDir, "Uninstall.exe")), "Uninstall.exe created");
+
+                var ures = SetupEngine.Uninstall(new UninstallOptions
+                {
+                    InstallDir = installDir,
+                    RemoveHostsBlock = false,
+                    RemoveUserData = false,
+                    UnregisterFromWindows = false,
+                    RemoveShortcuts = false,
+                    RemoveAutostart = false,
+                    StopRunningInstances = false,
+                    ScheduleSelfDelete = false
+                });
+
+                AssertEq(0, ures.Warnings.Count, "Uninstall produced zero warnings");
+                AssertFalse(File.Exists(Path.Combine(installDir, "UncheckyNg.exe")), "UncheckyNg.exe removed");
+                AssertFalse(File.Exists(Path.Combine(installDir, "rules.default.json")), "rules.default.json removed");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpRoot, recursive: true); } catch { }
+            }
+        });
+
+        Test("Safety guards protect EULA, core options, and opt-outs", () =>
+        {
+            var win = new WindowCandidate(10, 200, "app_setup", "TWizardForm", "Demo App Setup");
+
+            AssertAction(classifier, win, CheckBox("&I accept the terms of the License Agreement"), ControlAction.None, "EN EULA");
+            AssertAction(classifier, win, CheckBox("Я принимаю условия лицензионного соглашения"), ControlAction.None, "RU EULA");
+            AssertAction(classifier, win, CheckBox("Create a desktop shortcut"), ControlAction.None, "EN desktop shortcut");
+            AssertAction(classifier, win, CheckBox("Создать ярлык на рабочем столе"), ControlAction.None, "RU desktop shortcut");
+            AssertAction(classifier, win, CheckBox("Add DemoApp to system PATH"), ControlAction.None, "Add to PATH");
+            AssertAction(classifier, win, CheckBox("No, thanks — do not install Foo Toolbar"), ControlAction.None, "EN opt-out negation");
+            AssertAction(classifier, win, CheckBox("Не устанавливать Яндекс.Браузер"), ControlAction.None, "RU opt-out negation");
+            AssertAction(classifier, win, CheckBox("I agree to the terms of use and install Foo Toolbar"), ControlAction.Warn, "Bundled EULA+offer warns only");
+        });
+
+        Test("Offer phrases and secondary brand detection (EN/RU)", () =>
+        {
+            var win = new WindowCandidate(11, 201, "video_setup", "TWizardForm", "VideoPlayer Setup");
+
+            AssertAction(classifier, win, CheckBox("Install the free Ask Toolbar"), ControlAction.Uncheck, "Toolbar offer");
+            AssertAction(classifier, win, CheckBox("Set Yahoo as my default search engine and homepage"), ControlAction.Uncheck, "Homepage/search offer");
+            AssertAction(classifier, win, CheckBox("Yes, I would like to install optional sponsored software"), ControlAction.Uncheck, "Sponsored offer");
+            AssertAction(classifier, win, CheckBox("Установить панель инструментов и сделать стартовой страницей"), ControlAction.Uncheck, "RU toolbar/startpage");
+            AssertAction(classifier, win, CheckBox("Рекомендуем установить дополнительную программу"), ControlAction.Uncheck, "RU recommended offer");
+            AssertAction(classifier, win, CheckBox("Отправлять анонимную статистику использования"), ControlAction.Uncheck, "RU telemetry");
+            AssertAction(classifier, win, CheckBox("Установить Яндекс.Браузер"), ControlAction.Uncheck, "Secondary brand inside other setup");
+            AssertAction(classifier, win, CheckBox("Install optional toolbar", isChecked: false), ControlAction.None, "Already unchecked");
+
+            var yandexOwnWin = new WindowCandidate(12, 202, "yandex_setup", "TWizardForm", "Установка Яндекс.Браузер");
+            AssertAction(classifier, yandexOwnWin, CheckBox("Установить Яндекс.Браузер"), ControlAction.None, "Self-brand not unchecked");
+            var yandexServicesWin = new WindowCandidate(12, 202, "yandex_setup", "TWizardForm", "Установка сервисов Яндекса");
+            AssertAction(classifier, yandexServicesWin, CheckBox("Загрузить и установить Яндекс.Браузер"), ControlAction.None, "Inflected self-brand not unchecked");
+        });
+
+        Test("AIMP Yandex addons page checkboxes (all 3 offers + safe options)", () =>
+        {
+            var aimpWin = new WindowCandidate(15, 205, "aimp_5.40.2731_w32", "TWizardForm", "Установка AIMP");
+            AssertTrue(classifier.IsInstallerWindow(aimpWin), "AIMP TWizardForm recognized as installer");
+
+            AssertAction(classifier, aimpWin, CheckBox("Загрузить и установить Яндекс.Браузер"), ControlAction.Uncheck, "AIMP CB1 Yandex Browser");
+            AssertAction(classifier, aimpWin, CheckBox("Загрузить и установить расширения Яндекса для браузеров"), ControlAction.Uncheck, "AIMP CB2 Yandex extensions");
+            AssertAction(classifier, aimpWin, CheckBox("Загрузить и установить настройки быстрого доступа к поиску и сервисам Яндекса"), ControlAction.Uncheck, "AIMP CB3 Yandex quick search/services");
+
+            AssertAction(classifier, aimpWin, CheckBox("Создать ярлык на рабочем столе"), ControlAction.None, "AIMP desktop shortcut safe");
+            AssertAction(classifier, aimpWin, CheckBox("Ассоциировать файлы с AIMP"), ControlAction.None, "AIMP file associations safe");
+            AssertAction(classifier, aimpWin, CheckBox("Я принимаю условия лицензионного соглашения"), ControlAction.None, "AIMP EULA safe");
+            AssertAction(classifier, aimpWin, CheckBox("Не устанавливать расширения Яндекса для браузеров"), ControlAction.None, "AIMP opt-out wording safe");
+        });
+
+        Test("Zona installer 360 Total Security offer + self-brand protection", () =>
+        {
+            var zonaWin = new WindowCandidate(16, 206, "ZonaSetup64[WEG0D]", "InstallerWindowClass", "Installing Zona");
+            AssertTrue(classifier.IsInstallerWindow(zonaWin), "Zona InstallerWindowClass recognized");
+            AssertAction(
+                classifier,
+                zonaWin,
+                CheckBox("Install 360 Total Security - reliable protection. Antivirus + cleaning and acceleration of your PC!"),
+                ControlAction.Uncheck,
+                "Zona 360 Total Security offer");
+
+            var own360Win = new WindowCandidate(17, 207, "360TS_Setup", "Q360InstallerMainWnd", "360 Total Security Setup");
+            AssertTrue(classifier.IsInstallerWindow(own360Win), "Q360InstallerMainWnd recognized as installer");
+            AssertTrue(classifier.IsInstallerWindow(new(18, 208, "setup", "360se6_Install_Frame_Wnd", "360安全浏览器")), "360se6_Install_Frame_Wnd recognized as installer");
+            AssertAction(classifier, own360Win, CheckBox("Install 360 Total Security"), ControlAction.None, "360 Total Security self-brand safe");
+            AssertAction(classifier, own360Win, CheckBox("Install 360 Extreme Browser"), ControlAction.Uncheck, "360 Extreme Browser bundle unchecked");
+            AssertAction(classifier, own360Win, CheckBox("Install 360 Secure Browser"), ControlAction.Uncheck, "360 Secure Browser bundle unchecked");
+            AssertAction(classifier, own360Win, CheckBox("Install 360 Desktop"), ControlAction.Uncheck, "360 Desktop bundle unchecked");
+        });
+
+        Test("RulesStore v1 -> v2 migration preserves user edits and adds new rules", () =>
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"UncheckyNgMig_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                var rulesPath = Path.Combine(tmpDir, "rules.json");
+                var v1 = DefaultRules.Create();
+                v1.SchemaVersion = 1;
+                v1.ExcludedProcesses.Add("my_custom_tool");
+                v1.InstallerWindowClasses.Remove("TSetupForm");
+                v1.OfferPhrasePatterns.RemoveAll(p => p.Contains("быстрого"));
+                RulesStore.Save(v1, rulesPath);
+
+                var migrated = RulesStore.LoadOrCreate(rulesPath);
+                AssertEq(DefaultRules.CurrentSchemaVersion, migrated.SchemaVersion, "Schema upgraded to latest");
+                AssertTrue(migrated.ExcludedProcesses.Contains("my_custom_tool"), "User exclusion preserved");
+                AssertTrue(migrated.InstallerWindowClasses.Contains("TSetupForm"), "New window class merged");
+                AssertTrue(migrated.OfferPhrasePatterns.Any(p => p.Contains("быстрого")), "New RU offer phrase merged");
+                AssertTrue(migrated.BlockedApps.Any(b => b.Id == "yandex-browser"), "Default Yandex block rule merged");
+                AssertTrue(migrated.BlockedApps.Any(b => b.Id == "max-messenger"), "Default MAX block rule merged");
+                AssertTrue(migrated.BlockedApps.Any(b => b.Id == "360-total-security"), "Default 360 Total Security block rule merged");
+                AssertTrue(migrated.BlockedApps.Single(b => b.Id == "360-total-security").PublisherPatterns.Contains("Beijing Qihu"), "360 PE publisher metadata merged");
+                AssertTrue(migrated.BlockedApps.Single(b => b.Id == "360-total-security").ProcessNames.Contains("360se*.exe"), "360 wildcard process pattern merged");
+                AssertTrue(migrated.InstallerWindowClasses.Contains("Q360InstallerMainWnd"), "Q360InstallerMainWnd merged");
+                AssertTrue(migrated.InstallerWindowClasses.Contains("360se6_Install_Frame_Wnd"), "360se6_Install_Frame_Wnd merged");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("ProcessBlocker rules match Yandex.exe, MAX.msi, and installed launch binaries safely", () =>
+        {
+            var blocker = new ProcessBlocker(rules.BlockedApps);
+
+            // Yandex installer & installed binaries
+            AssertTrue(blocker.MatchProcess(new(1001, "Yandex", @"C:\Users\TestUser\Downloads\Yandex.exe", "")).HasValue, "Downloads\\Yandex.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(1002, "YandexWorking", @"C:\Users\TestUser\AppData\Local\Temp\YandexWorking.exe", "")).HasValue, "YandexWorking.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(1003, "browser", @"C:\Users\TestUser\AppData\Local\Yandex\YandexBrowser\Application\browser.exe", "")).HasValue, "browser.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(1004, "browser_proxy", @"C:\Users\TestUser\AppData\Local\Yandex\YandexBrowser\Application\browser_proxy.exe", "")).HasValue, "browser_proxy.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(1005, "service_update", @"C:\Users\TestUser\AppData\Local\Yandex\YandexBrowser\Application\service_update.exe", "")).HasValue, "YandexBrowser path blocked");
+
+            // MAX installer (.msi via msiexec) & installed binaries
+            AssertTrue(blocker.MatchProcess(new(2001, "msiexec", @"C:\Windows\System32\msiexec.exe", @"C:\Windows\System32\msiexec.exe /i ""C:\Users\TestUser\Downloads\MAX.msi""")).HasValue, "MAX.msi via msiexec command line blocked");
+            AssertTrue(blocker.MatchProcess(new(2002, "msiexec", @"C:\Windows\System32\msiexec.exe", @"msiexec.exe /V", "MAX Setup", "MsiDialogCloseClass")).HasValue, "MAX MSI dialog fallback blocked");
+            AssertTrue(blocker.MatchProcess(new(2003, "max", @"C:\Users\TestUser\AppData\Local\Programs\MAX\max.exe", "")).HasValue, "max.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2004, "max-service", @"C:\Users\TestUser\AppData\Local\Programs\MAX\max-service.exe", "")).HasValue, "max-service.exe blocked");
+
+            // 360 Total Security mini stub, downloaded full setup, companion browser, and installed binaries
+            AssertTrue(blocker.MatchProcess(new(2501, "360TS_Setup_Mini", @"C:\Users\TestUser\Downloads\360TS_Setup_Mini.exe", "")).HasValue, "360TS_Setup_Mini.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2502, "360TS_Setup_12.0.0.1252", @"C:\Users\TestUser\AppData\Local\Temp\360TS_Setup_12.0.0.1252.exe", "")).HasValue, "360TS_Setup_12.0.0.1252.exe blocked via path pattern");
+            AssertTrue(blocker.MatchProcess(new(2503, "360Installer", @"C:\Temp\360Installer.exe", "")).HasValue, "360Installer.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2504, "360extremebrowser_Setup", @"C:\Temp\360extremebrowser_Setup.exe", "")).HasValue, "360extremebrowser_Setup.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2505, "QHSafeTray", @"C:\Program Files (x86)\360\Total Security\QHSafeTray.exe", "")).HasValue, "QHSafeTray.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2506, "360se11.1.1068.0", @"C:\Users\TestUser\Downloads\360se11.1.1068.0.exe", "")).HasValue, "360se11.1.1068.0.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2507, "setup", @"C:\Users\TestUser\AppData\Local\Temp\360se6CR_4812\setup.exe", "")).HasValue, "Unpacked 360se6CR setup.exe blocked");
+            AssertTrue(blocker.MatchProcess(new(2508, "360secore", @"C:\Users\TestUser\AppData\Roaming\360se6\Application\360secore.exe", "")).HasValue, "360secore.exe blocked");
+
+            // Wildcard process names work for arbitrary versioned filenames in any folder
+            AssertTrue(blocker.MatchProcess(new(2601, "360se15.9.9999.0", @"D:\RandomFolder\360se15.9.9999.0.exe", "")).HasValue, "Wildcard 360se*.exe matches arbitrary version");
+            AssertTrue(blocker.MatchProcess(new(2602, "Yandex (2)", @"D:\RandomFolder\Yandex (2).exe", "")).HasValue, "Wildcard Yandex*.exe matches browser download copy");
+            AssertTrue(blocker.MatchProcess(new(2603, "360TS_Setup_99.1", @"D:\RandomFolder\360TS_Setup_99.1.exe", "")).HasValue, "Wildcard 360TS_Setup*.exe matches future setup");
+
+            // Renamed .exe with completely arbitrary filename still caught via PE metadata / Authenticode publisher
+            var renamed360MiniMeta = new BinaryMetadata("Qihoo 360 Technology Co. Ltd.", "360 Total Security Online Installer", "", "360Installer.exe", "CN=\"Beijing Qihu Technology Co., Ltd.\"");
+            AssertTrue(blocker.MatchProcess(new(2701, "totally_random_123", @"D:\Misc\totally_random_123.exe", "", Metadata: renamed360MiniMeta)).HasValue, "Renamed 360TS_Setup_Mini.exe caught via PE metadata");
+
+            var renamed360SeMeta = new BinaryMetadata("360.cn", "360安全浏览器", "360安全浏览器", "", "CN=\"Beijing Qihu Technology Co., Ltd.\"");
+            AssertTrue(blocker.MatchProcess(new(2702, "my_browser_99", @"D:\Misc\my_browser_99.exe", "", Metadata: renamed360SeMeta)).HasValue, "Renamed 360se11.1.1068.0.exe caught via PE metadata/signer");
+
+            var renamedYandexMeta = new BinaryMetadata("YANDEX LLC", "Yandex", "Yandex", "", "CN=YANDEX LLC");
+            AssertTrue(blocker.MatchProcess(new(2703, "dl_file_777", @"D:\Misc\dl_file_777.exe", "", Metadata: renamedYandexMeta)).HasValue, "Renamed Yandex.exe caught via PE Company/Signer");
+
+            var renamedMaxMeta = new BinaryMetadata("Communication Platform", "MAX Messenger", "", "max.exe", "");
+            AssertTrue(blocker.MatchProcess(new(2704, "chat_client", @"D:\Misc\chat_client.exe", "", Metadata: renamedMaxMeta)).HasValue, "Renamed max.exe caught via PE OriginalFilename/Publisher");
+
+            var benignMeta = new BinaryMetadata("Contoso Ltd", "Contoso Utility", "Helper", "contoso.exe", "CN=Contoso Ltd");
+            AssertFalse(blocker.MatchProcess(new(2705, "contoso", @"D:\Tools\contoso.exe", "", Metadata: benignMeta)).HasValue, "Benign app metadata never matched");
+
+            // Overly broad wildcards ("*", "*.exe", "?") must be rejected safely
+            var dangerousWildcardBlocker = new ProcessBlocker([new BlockedAppRule { Id = "bad", Name = "Bad", Enabled = true, ProcessNames = ["*", "*.exe", "?", "a*"] }]);
+            AssertFalse(dangerousWildcardBlocker.MatchProcess(new(2801, "notepad", @"C:\Windows\notepad.exe", "")).HasValue, "Broad wildcard rejected safely");
+
+            // Safety checks: never touch unrelated installers, shells inspecting MAX.msi, or system processes
+            AssertFalse(blocker.MatchProcess(new(3001, "msiexec", @"C:\Windows\System32\msiexec.exe", @"msiexec.exe /i ""C:\Users\TestUser\Downloads\7z2409-x64.msi""")).HasValue, "Unrelated MSI safe");
+            AssertFalse(blocker.MatchProcess(new(3002, "powershell", @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", @"powershell.exe -Command Get-Item C:\Users\TestUser\Downloads\MAX.msi")).HasValue, "PowerShell inspecting MAX.msi safe");
+            AssertFalse(blocker.MatchProcess(new(3003, "explorer", @"C:\Windows\explorer.exe", "")).HasValue, "explorer.exe protected");
+            AssertFalse(blocker.MatchProcess(new(3004, "chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", "")).HasValue, "chrome.exe safe");
+
+            // Disabled rule must not match
+            var disabledBlocker = new ProcessBlocker([new BlockedAppRule { Id = "off", Name = "Off", Enabled = false, ProcessNames = ["Yandex.exe"] }]);
+            AssertFalse(disabledBlocker.MatchProcess(new(1001, "Yandex", @"C:\Users\TestUser\Downloads\Yandex.exe", "")).HasValue, "Disabled rule ignored");
+        });
+
+        Test("WatchEngine concurrent StopAsync is thread-safe (no NullReferenceException)", () =>
+        {
+            var tmpLog = Path.Combine(Path.GetTempPath(), $"UncheckyNgEngine_{Guid.NewGuid():N}.jsonl");
+            try
+            {
+                using var engine = new WatchEngine(
+                    new WindowScanner(classifier),
+                    new ActivityLog(tmpLog),
+                    () => new AppSettings { ProtectionEnabled = false, ScanIntervalMs = 250 });
+                engine.Start();
+                Thread.Sleep(50);
+                // Invoke StopAsync concurrently from two tasks (reproduces the WinForms ItemChecked race).
+                Task.WaitAll([engine.StopAsync(), engine.StopAsync()]);
+                AssertFalse(engine.IsRunning, "Engine stopped cleanly without exception");
+            }
+            finally
+            {
+                try { if (File.Exists(tmpLog)) File.Delete(tmpLog); } catch { }
+            }
+        });
+
+        Test("Live ProcessBlocker dry-run, NtQueryInformationProcess command line, and termination", () =>
+        {
+            var selfCmd = ProcessPrivilegeHelper.TryGetProcessCommandLine(Environment.ProcessId);
+            AssertTrue(!string.IsNullOrWhiteSpace(selfCmd), "NtQueryInformationProcess reads own command line");
+
+            using var dummy = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "findstr.exe",
+                Arguments = "unchecky_ng_block_test_sentinel",
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true
+            })!;
+            try
+            {
+                var dummyCmd = ProcessPrivilegeHelper.TryGetProcessCommandLine(dummy.Id);
+                AssertTrue(dummyCmd.Contains("unchecky_ng_block_test_sentinel", StringComparison.OrdinalIgnoreCase), $"Child command line readable ('{dummyCmd}')");
+
+                var dummyBlocker = new ProcessBlocker([
+                    new BlockedAppRule
+                    {
+                        Id = "test-findstr",
+                        Name = "Test Findstr Block",
+                        Enabled = true,
+                        ProcessNames = ["findstr.exe"]
+                    }
+                ]);
+
+                var dryEvents = dummyBlocker.ScanAndBlockOnce(dryRun: true);
+                AssertTrue(dryEvents.Any(e => e.Action == ControlAction.BlockProcess && e.ProcessId == dummy.Id && e.DryRun && !e.Applied), "Dry-run detected blocked process");
+                AssertFalse(dummy.HasExited, "Dry-run did not kill process");
+
+                var liveEvents = dummyBlocker.ScanAndBlockOnce(dryRun: false);
+                AssertTrue(liveEvents.Any(e => e.Action == ControlAction.BlockProcess && e.ProcessId == dummy.Id && e.Applied), "Live scan terminated blocked process");
+                AssertTrue(dummy.WaitForExit(1000), "Dummy process exited cleanly after block");
+            }
+            finally
+            {
+                if (!dummy.HasExited)
+                {
+                    try { dummy.Kill(); } catch { }
+                }
+            }
+        });
+
+        Test("Live renamed .exe blocked purely by PE OriginalFilename metadata (non-fixed exe name)", () =>
+        {
+            var srcExe = Path.Combine(Environment.SystemDirectory, "findstr.exe");
+            var randomExe = Path.Combine(Path.GetTempPath(), $"renamed_nonfixed_{Guid.NewGuid():N}.exe");
+            File.Copy(srcExe, randomExe, overwrite: true);
+            try
+            {
+                var meta = BinaryMetadataInspector.Inspect(randomExe, includeAuthenticode: false);
+                AssertTrue(meta is not null && meta.OriginalFileName.Contains("findstr", StringComparison.OrdinalIgnoreCase),
+                    $"PE OriginalFilename extracted from renamed exe ('{meta?.OriginalFileName}')");
+
+                using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = randomExe,
+                    Arguments = "unchecky_ng_renamed_exe_sentinel",
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true
+                })!;
+                try
+                {
+                    // Empty ProcessNames & empty PathPatterns — ONLY OriginalFileNames!
+                    var metaBlocker = new ProcessBlocker([
+                        new BlockedAppRule
+                        {
+                            Id = "test-renamed-findstr",
+                            Name = "Renamed Findstr",
+                            Enabled = true,
+                            ProcessNames = [],
+                            PathPatterns = [],
+                            OriginalFileNames = ["findstr.exe"]
+                        }
+                    ]);
+
+                    var dry = metaBlocker.ScanAndBlockOnce(dryRun: true);
+                    AssertTrue(dry.Any(e => e.Action == ControlAction.BlockProcess && e.ProcessId == proc.Id && !e.Applied),
+                        "Dry-run detected renamed exe purely via PE OriginalFilename");
+                    AssertFalse(proc.HasExited, "Dry-run kept renamed exe alive");
+
+                    var live = metaBlocker.ScanAndBlockOnce(dryRun: false);
+                    AssertTrue(live.Any(e => e.Action == ControlAction.BlockProcess && e.ProcessId == proc.Id && e.Applied),
+                        "Live scan terminated renamed exe purely via PE OriginalFilename");
+                    AssertTrue(proc.WaitForExit(1500), "Renamed exe terminated cleanly");
+                }
+                finally
+                {
+                    if (!proc.HasExited)
+                    {
+                        try { proc.Kill(); } catch { }
+                    }
+                }
+            }
+            finally
+            {
+                try { File.Delete(randomExe); } catch { }
+            }
+        });
+
+        Test("CustomCheckBoxInspector visual detection across light, dark, accent, and 3D themes", () =>
+        {
+            // Light theme (AIMP style): white bg, dark grey 1px border, dark checkmark
+            var lightChecked = RenderSyntheticCheckBox(180, 24, Color.White, Color.FromArgb(64, 64, 64), Color.FromArgb(64, 64, 64), Color.White, Color.FromArgb(40, 40, 40), checkedGlyph: true);
+            var lightUnchecked = RenderSyntheticCheckBox(180, 24, Color.White, Color.FromArgb(64, 64, 64), Color.FromArgb(64, 64, 64), Color.White, Color.FromArgb(40, 40, 40), checkedGlyph: false);
+            AssertEq(VisualCheckState.Checked, CustomCheckBoxInspector.AnalyzePixels(lightChecked, 180, 24).State, "Light theme checked");
+            AssertEq(VisualCheckState.Unchecked, CustomCheckBoxInspector.AnalyzePixels(lightUnchecked, 180, 24).State, "Light theme unchecked");
+
+            // Dark theme (AIMP Dark style): dark bg, light grey border, light checkmark
+            var darkBg = Color.FromArgb(43, 43, 43);
+            var darkChecked = RenderSyntheticCheckBox(180, 24, darkBg, Color.FromArgb(145, 145, 145), Color.FromArgb(145, 145, 145), darkBg, Color.FromArgb(235, 235, 235), checkedGlyph: true);
+            var darkUnchecked = RenderSyntheticCheckBox(180, 24, darkBg, Color.FromArgb(145, 145, 145), Color.FromArgb(145, 145, 145), darkBg, Color.FromArgb(235, 235, 235), checkedGlyph: false);
+            AssertEq(VisualCheckState.Checked, CustomCheckBoxInspector.AnalyzePixels(darkChecked, 180, 24).State, "Dark theme checked");
+            AssertEq(VisualCheckState.Unchecked, CustomCheckBoxInspector.AnalyzePixels(darkUnchecked, 180, 24).State, "Dark theme unchecked");
+
+            // Fluent accent-filled theme: blue box + white checkmark when checked; hollow border when unchecked
+            var accent = Color.FromArgb(0, 120, 215);
+            var accentChecked = RenderSyntheticCheckBox(180, 24, Color.White, accent, accent, accent, Color.White, checkedGlyph: true);
+            var accentUnchecked = RenderSyntheticCheckBox(180, 24, Color.White, Color.FromArgb(110, 110, 110), Color.FromArgb(110, 110, 110), Color.White, Color.White, checkedGlyph: false);
+            AssertEq(VisualCheckState.Checked, CustomCheckBoxInspector.AnalyzePixels(accentChecked, 180, 24).State, "Accent theme checked");
+            AssertEq(VisualCheckState.Unchecked, CustomCheckBoxInspector.AnalyzePixels(accentUnchecked, 180, 24).State, "Accent theme unchecked");
+
+            // Classic 3D beveled theme: grey dialog bg, dark top/left, light bottom/right, white interior, black checkmark
+            var classicBg = Color.FromArgb(240, 240, 240);
+            var classicChecked = RenderSyntheticCheckBox(180, 24, classicBg, Color.FromArgb(110, 110, 110), Color.White, Color.White, Color.Black, checkedGlyph: true);
+            var classicUnchecked = RenderSyntheticCheckBox(180, 24, classicBg, Color.FromArgb(110, 110, 110), Color.White, Color.White, Color.Black, checkedGlyph: false);
+            AssertEq(VisualCheckState.Checked, CustomCheckBoxInspector.AnalyzePixels(classicChecked, 180, 24).State, "Classic 3D checked");
+            AssertEq(VisualCheckState.Unchecked, CustomCheckBoxInspector.AnalyzePixels(classicUnchecked, 180, 24).State, "Classic 3D unchecked");
+
+            // Blank control (no checkbox square) must return Unknown
+            var blank = new byte[180 * 24 * 4];
+            Array.Fill(blank, (byte)255);
+            AssertEq(VisualCheckState.Unknown, CustomCheckBoxInspector.AnalyzePixels(blank, 180, 24).State, "Blank image returns Unknown");
+        });
+
+        Test("ProcessPrivilegeHelper and ActivityLog backward compatibility", () =>
+        {
+            var selfInt = ProcessPrivilegeHelper.GetProcessIntegrityLevel(Environment.ProcessId);
+            AssertTrue(selfInt >= ProcessPrivilegeHelper.IntegrityLow, $"Self integrity readable (0x{selfInt:X})");
+            AssertFalse(ProcessPrivilegeHelper.IsUipiBlocked(Environment.ProcessId), "Self process never UIPI blocked");
+
+            // Deserialize legacy activity.jsonl entry missing RequiresElevation field
+            const string legacyJson = """{"Timestamp":"2026-12-20T12:00:00+00:00","ProcessName":"setup","ProcessId":42,"WindowTitle":"Setup","ControlText":"Offer","Action":1,"Applied":true,"DryRun":false,"Reason":"legacy"}""";
+            var parsed = JsonSerializer.Deserialize<ScanEvent>(legacyJson);
+            AssertTrue(parsed is not null && !parsed.RequiresElevation && parsed.Applied, "Legacy ScanEvent deserializes cleanly");
+        });
+
+        Test("Radio button Express -> Custom selection", () =>
+        {
+            var win = new WindowCandidate(13, 203, "demo_setup", "TWizardForm", "Demo Setup");
+            var customWithExpress = new ControlCandidate("r1", ControlKind.RadioButton, "&Custom install", false, true, true, 1, "Button", ["&Express install (recommended)", "&Custom install"], true);
+            var customRu = new ControlCandidate("r2", ControlKind.RadioButton, "Выборочная установка", false, true, true, 2, "Button", ["Быстрая установка", "Выборочная установка"], true);
+            var customAlone = new ControlCandidate("r3", ControlKind.RadioButton, "Custom", false, true, true, 3, "Button", ["Option A", "Custom"], false);
+
+            AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customWithExpress).Action, "EN custom over express");
+            AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customRu).Action, "RU custom over express");
+            AssertEq(ControlAction.None, classifier.ClassifyControl(win, customAlone).Action, "Custom without express sibling untouched");
+        });
+
+        Test("Suspicious accept buttons warn only", () =>
+        {
+            var win = new WindowCandidate(14, 204, "demo_setup", "TWizardForm", "Demo Setup");
+            AssertAction(classifier, win, Button("&Accept offer"), ControlAction.Warn, "EN accept offer");
+            AssertAction(classifier, win, Button("Принять предложение"), ControlAction.Warn, "RU accept offer");
+            AssertAction(classifier, win, Button("&Next >"), ControlAction.None, "Normal Next button");
+        });
+
+        Test("HostsManager sanitize, idempotent apply, backup, and remove", () =>
+        {
+            var sanitized = HostsManager.SanitizeDomains(["0.0.0.0", "CDN.OpenCandy.com", "cdn.opencandy.com", "not a domain!", "cdn.bisrv.com"]);
+            AssertEq(2, sanitized.Count, "Sanitized domain count");
+            AssertEq("cdn.opencandy.com", sanitized[0], "Lowercased domain");
+
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"UncheckyNgTests_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                var hostsPath = Path.Combine(tmpDir, "hosts");
+                const string original = "127.0.0.1 localhost\r\n::1 localhost\r\n";
+                File.WriteAllText(hostsPath, original);
+
+                HostsManager.Apply(rules.HostsBlockDomains, hostsPath);
+                AssertTrue(File.Exists(hostsPath + ".unchecky_ng.bak"), "Backup created");
+                var st = HostsManager.GetStatus(rules.HostsBlockDomains, hostsPath);
+                AssertTrue(st.BlockPresent && st.UpToDate, "Block present and up to date");
+                AssertEq(rules.HostsBlockDomains.Count, st.ManagedDomainCount, "Domain count matches");
+
+                var afterFirst = File.ReadAllText(hostsPath);
+                HostsManager.Apply(rules.HostsBlockDomains, hostsPath);
+                var afterSecond = File.ReadAllText(hostsPath);
+                AssertEq(afterFirst, afterSecond, "Apply is idempotent");
+                AssertTrue(afterSecond.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "Existing entry preserved");
+
+                HostsManager.Remove(hostsPath);
+                var afterRemove = File.ReadAllText(hostsPath);
+                AssertEq(original, afterRemove, "Remove restores original cleanly");
+                AssertFalse(HostsManager.GetStatus(rules.HostsBlockDomains, hostsPath).BlockPresent, "Status reports block removed");
+
+                // ReadOnly hosts file must still be updatable in-place without UnauthorizedAccessException
+                File.SetAttributes(hostsPath, FileAttributes.ReadOnly);
+                HostsManager.Apply(rules.HostsBlockDomains, hostsPath);
+                AssertTrue(HostsManager.GetStatus(rules.HostsBlockDomains, hostsPath).BlockPresent, "Apply succeeds on ReadOnly hosts file");
+                HostsManager.Remove(hostsPath);
+                HostsManager.Remove(hostsPath); // no-op when already removed
+                AssertEq(original, File.ReadAllText(hostsPath), "Repeated Remove leaves original intact");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("RulesStore, SettingsStore, and ActivityLog round-trip", () =>
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"UncheckyNgStore_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                var rulesPath = Path.Combine(tmpDir, "rules.json");
+                var loadedRules = RulesStore.LoadOrCreate(rulesPath);
+                AssertTrue(File.Exists(rulesPath), "rules.json created");
+                AssertEq(rules.HostsBlockDomains.Count, loadedRules.HostsBlockDomains.Count, "Hosts domains round-tripped");
+
+                var settingsPath = Path.Combine(tmpDir, "settings.json");
+                SettingsStore.Save(new AppSettings { DryRun = true, ScanIntervalMs = 900, Language = "en", UserExcludedProcesses = ["foo"] }, settingsPath);
+                var loadedSettings = SettingsStore.Load(settingsPath);
+                AssertTrue(loadedSettings.DryRun, "DryRun round-tripped");
+                AssertEq(900, loadedSettings.ScanIntervalMs, "Interval round-tripped");
+                AssertEq("en", loadedSettings.Language, "Language round-tripped");
+
+                var logPath = Path.Combine(tmpDir, "activity.jsonl");
+                var log = new ActivityLog(logPath);
+                log.Add(new ScanEvent(DateTimeOffset.Now, "setup", 1, "Setup", "Offer", ControlAction.Uncheck, true, false, "test"));
+                var reloaded = new ActivityLog(logPath);
+                AssertEq(1, reloaded.GetEvents().Count, "ActivityLog persisted");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("Live Win32 Form dry-run, uncheck, radio switch, and user-override respect", () =>
+        {
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNg.Tests");
+            var scanner = new WindowScanner(new InstallerClassifier(testRules));
+
+            using var form = new Form
+            {
+                Text = "FakeApp Setup Wizard",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(-2000, -2000),
+                Size = new Size(420, 320),
+                ShowInTaskbar = false
+            };
+            // Classic Win32 buttons (FlatStyle.System) match Inno/NSIS/MSI dialogs directly.
+            var cbEula = new CheckBox { Text = "&I accept the terms of the License Agreement", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(10, 10), Width = 380 };
+            var cbShortcut = new CheckBox { Text = "Create a desktop shortcut", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(10, 40), Width = 380 };
+            var cbOptOut = new CheckBox { Text = "Не устанавливать рекламную панель", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(10, 70), Width = 380 };
+            var cbOffer = new CheckBox { Text = "Yes, install optional Foo Toolbar", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(10, 100), Width = 380 };
+            var panel = new Panel { Location = new Point(10, 140), Size = new Size(380, 70) };
+            var rbExpress = new RadioButton { Text = "&Express install (recommended)", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(0, 0), Width = 360 };
+            var rbCustom = new RadioButton { Text = "&Custom install", Checked = false, FlatStyle = FlatStyle.System, Location = new Point(0, 30), Width = 360 };
+            panel.Controls.AddRange([rbExpress, rbCustom]);
+            form.Controls.AddRange([cbEula, cbShortcut, cbOptOut, cbOffer, panel]);
+
+            form.Show();
+            Application.DoEvents();
+
+            // Dry-run detects both without changing state
+            var dryEvents = scanner.ScanSingleWindow(form.Handle, dryRun: true);
+            AssertTrue(dryEvents.Any(e => e.Action == ControlAction.Uncheck && e.ControlText.Contains("Foo Toolbar")), "Dry-run found offer checkbox");
+            AssertTrue(dryEvents.Any(e => e.Action == ControlAction.SelectCustomOption && e.ControlText.Contains("Custom install")), "Dry-run found custom radio");
+            AssertTrue(cbOffer.Checked, "Dry-run left checkbox checked");
+            AssertTrue(rbExpress.Checked, "Dry-run left express selected");
+
+            // Live scan applies changes while protecting EULA, shortcut, and opt-out
+            var liveEvents = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            Application.DoEvents();
+            AssertTrue(liveEvents.Any(e => e.Action == ControlAction.Uncheck && e.Applied), "Live uncheck applied");
+            AssertFalse(cbOffer.Checked, "Offer checkbox unchecked");
+            AssertTrue(cbEula.Checked, "EULA stayed checked");
+            AssertTrue(cbShortcut.Checked, "Shortcut stayed checked");
+            AssertTrue(cbOptOut.Checked, "Opt-out stayed checked");
+            AssertTrue(rbCustom.Checked, "Custom radio selected");
+
+            // Respect user manually re-checking the offer checkbox, emit a single WarnRechecked warning, and support one-click re-uncheck
+            cbOffer.Checked = true;
+            Application.DoEvents();
+            var secondPass = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            Application.DoEvents();
+            AssertEq(1, secondPass.Count, "Second pass emits single re-check warning");
+            AssertEq(ControlAction.WarnRechecked, secondPass[0].Action, "Second pass action is WarnRechecked");
+            AssertFalse(secondPass[0].Applied, "WarnRechecked does not forcibly fight the user");
+            AssertTrue(cbOffer.Checked, "User override stayed checked");
+
+            // Third pass while still checked must not spam duplicate warnings
+            var thirdPass = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            AssertEq(0, thirdPass.Count, "Third pass does not spam duplicate warnings");
+
+            // Clicking 'Uncheck it again' re-unchecks the tracked Win32 checkbox and re-arms the warning
+            AssertTrue(scanner.TryUncheckTrackedControl(secondPass[0].ControlKey), "TryUncheckTrackedControl re-unchecked Win32 offer");
+            Application.DoEvents();
+            AssertFalse(cbOffer.Checked, "Offer checkbox unchecked again via warning action");
+
+            cbOffer.Checked = true;
+            Application.DoEvents();
+            var fourthPass = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            AssertEq(1, fourthPass.Count(e => e.Action == ControlAction.WarnRechecked), "Warning re-fires if re-checked again later");
+
+            // Switching Custom radio back to Express/Typical emits a single WarnCustomReverted warning and supports one-click restore
+            rbExpress.Checked = true;
+            Application.DoEvents();
+            var radioRevertPass = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            Application.DoEvents();
+            var revertEv = radioRevertPass.SingleOrDefault(e => e.Action == ControlAction.WarnCustomReverted);
+            AssertTrue(revertEv is not null && !revertEv.Applied, "Reverting Custom -> Express emits WarnCustomReverted");
+            AssertTrue(rbExpress.Checked, "Express radio choice preserved without forcing");
+
+            var radioNoSpam = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            AssertEq(0, radioNoSpam.Count(e => e.Action == ControlAction.WarnCustomReverted), "Radio revert warning does not spam");
+
+            AssertTrue(scanner.TryRestoreTrackedControl(revertEv!.ControlKey), "TryRestoreTrackedControl switches back to Custom radio");
+            Application.DoEvents();
+            AssertTrue(rbCustom.Checked && !rbExpress.Checked, "Custom radio restored cleanly");
+
+            // Re-reverting to Express after restoring Custom re-fires the warning
+            rbExpress.Checked = true;
+            Application.DoEvents();
+            var radioSecondRevert = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            AssertEq(1, radioSecondRevert.Count(e => e.Action == ControlAction.WarnCustomReverted), "Radio revert warning re-fires cleanly");
+
+            form.Close();
+        });
+
+        Test("Owner-drawn UIA CheckBox uncheck (background thread)", () =>
+        {
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNg.Tests");
+            var scanner = new WindowScanner(new InstallerClassifier(testRules));
+
+            using var form = new Form
+            {
+                Text = "ModernApp Setup Wizard",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(20, 20),
+                Size = new Size(420, 140),
+                ShowInTaskbar = false,
+                Opacity = 0.01
+            };
+            var cbOffer = new CheckBox { Text = "Install optional Search Toolbar", Checked = true, FlatStyle = FlatStyle.Standard, Location = new Point(10, 10), Width = 380 };
+            var cbEula = new CheckBox { Text = "I accept the license agreement", Checked = true, FlatStyle = FlatStyle.Standard, Location = new Point(10, 40), Width = 380 };
+            form.Controls.AddRange([cbOffer, cbEula]);
+            form.Show();
+            Application.DoEvents();
+
+            var hwnd = form.Handle;
+            var scanTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!scanTask.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(20);
+            }
+            AssertTrue(scanTask.IsCompleted, "UIA background scan completed without deadlock");
+            var events = scanTask.Result;
+            Application.DoEvents();
+            var uiaInfo = "";
+            try
+            {
+                var el = System.Windows.Automation.AutomationElement.FromHandle(cbOffer.Handle);
+                var hasToggle = el.TryGetCurrentPattern(System.Windows.Automation.TogglePattern.Pattern, out var tp);
+                var state = tp is System.Windows.Automation.TogglePattern t ? t.Current.ToggleState.ToString() : "none";
+                uiaInfo = $"events={events.Count} [{string.Join("; ", events.Select(e => $"{e.Action}:applied={e.Applied}:{e.ControlText}"))}] ct={el.Current.ControlType.ProgrammaticName} name='{el.Current.Name}' offscreen={el.Current.IsOffscreen} enabled={el.Current.IsEnabled} hasToggle={hasToggle} state={state} cbChecked={cbOffer.Checked}";
+            }
+            catch (Exception ex) { uiaInfo = $"uiaErr={ex.Message}"; }
+            AssertTrue(events.Any(e => e.Action == ControlAction.Uncheck && e.Applied && e.ControlText.Contains("Search Toolbar")), $"UIA unchecked owner-drawn offer checkbox ({uiaInfo} diag={scanner.LastScanDiagnostic})");
+            AssertFalse(cbOffer.Checked, "Owner-drawn offer checkbox is now unchecked");
+            AssertTrue(cbEula.Checked, "Owner-drawn EULA checkbox stayed checked");
+
+            // Re-checking UIA offer checkbox emits a single WarnRechecked warning without forcibly reverting
+            cbOffer.Checked = true;
+            Application.DoEvents();
+            var uiaWarnTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
+            PumpUntilDone(uiaWarnTask);
+            var uiaWarn = uiaWarnTask.Result;
+            AssertEq(1, uiaWarn.Count(e => e.Action == ControlAction.WarnRechecked), "UIA emits WarnRechecked when unchecked offer is re-checked");
+            AssertTrue(cbOffer.Checked, "UIA preserves user manual check");
+
+            var uiaReUncheckTask = Task.Run(() => scanner.TryUncheckTrackedControl(uiaWarn[0].ControlKey));
+            PumpUntilDone(uiaReUncheckTask);
+            Application.DoEvents();
+            AssertTrue(uiaReUncheckTask.Result && !cbOffer.Checked, "UIA TryUncheckTrackedControl unchecks offer again");
+
+            form.Close();
+        });
+
+        Test("Live custom Delphi-style TACLCheckBox (no BM_GETCHECK, no UIA TogglePattern)", () =>
+        {
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNg.Tests");
+            var scanner = new WindowScanner(new InstallerClassifier(testRules));
+
+            using var form = new Form
+            {
+                Text = "Установка AIMP",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(40, 40),
+                Size = new Size(560, 220),
+                ShowInTaskbar = false,
+                BackColor = Color.White
+            };
+            form.Show();
+            Application.DoEvents();
+
+            using var cb1 = new FakeAclCheckBox(form.Handle, "Загрузить и установить Яндекс.Браузер", 16, 16, 510, 26, initialChecked: true);
+            using var cb2 = new FakeAclCheckBox(form.Handle, "Загрузить и установить расширения Яндекса для браузеров", 16, 48, 510, 26, initialChecked: true);
+            using var cb3 = new FakeAclCheckBox(form.Handle, "Загрузить и установить настройки быстрого доступа к поиску и сервисам Яндекса", 16, 80, 510, 26, initialChecked: true);
+            using var cb4Unchecked = new FakeAclCheckBox(form.Handle, "Установить Яндекс.Элементы", 16, 112, 510, 26, initialChecked: false);
+            using var cb5Safe = new FakeAclCheckBox(form.Handle, "Создать ярлык на рабочем столе", 16, 144, 510, 26, initialChecked: true);
+            Application.DoEvents();
+
+            // Dry-run detects the 3 checked Yandex offers without changing state
+            var hwnd = form.Handle;
+            var dryTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: true));
+            PumpUntilDone(dryTask);
+            var dryEvents = dryTask.Result;
+            AssertEq(3, dryEvents.Count(e => e.Action == ControlAction.Uncheck), $"Dry-run detected 3 checked TACLCheckBox offers (got {dryEvents.Count})");
+            AssertTrue(cb1.Checked && cb2.Checked && cb3.Checked, "Dry-run left all 3 checked");
+            AssertFalse(cb4Unchecked.Checked, "Dry-run ignored already-unchecked offer");
+            AssertTrue(cb5Safe.Checked, "Dry-run ignored safe shortcut checkbox");
+
+            // Live scan unchecks all 3 checked offers, never touches unchecked offer or safe checkbox
+            var liveTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
+            PumpUntilDone(liveTask);
+            var liveEvents = liveTask.Result;
+            Application.DoEvents();
+            AssertEq(3, liveEvents.Count(e => e.Action == ControlAction.Uncheck && e.Applied), $"Live scan applied uncheck to all 3 TACLCheckBox offers (got {string.Join(", ", liveEvents.Select(e => $"{e.ControlText}:{e.Applied}"))})");
+            AssertFalse(cb1.Checked, "CB1 unchecked");
+            AssertFalse(cb2.Checked, "CB2 unchecked");
+            AssertFalse(cb3.Checked, "CB3 unchecked");
+            AssertFalse(cb4Unchecked.Checked, "Already-unchecked CB4 stayed unchecked (never inverted!)");
+            AssertTrue(cb5Safe.Checked, "Safe shortcut CB5 stayed checked");
+
+            // Second pass warns once when CB1 is re-checked while preserving user override
+            cb1.Checked = true;
+            Application.DoEvents();
+            var secondTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
+            PumpUntilDone(secondTask);
+            AssertEq(1, secondTask.Result.Count(e => e.Action == ControlAction.WarnRechecked), "Second pass warns once on TACLCheckBox re-check");
+            AssertTrue(cb1.Checked, "User manual override on CB1 preserved");
+
+            // Third pass while CB1 remains checked does not spam
+            var thirdTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
+            PumpUntilDone(thirdTask);
+            AssertEq(0, thirdTask.Result.Count, "Third pass does not spam duplicate TACLCheckBox warnings");
+
+            // One-click re-uncheck works on custom TACLCheckBox too
+            var reUncheckTask = Task.Run(() => scanner.TryUncheckTrackedControl(secondTask.Result[0].ControlKey));
+            PumpUntilDone(reUncheckTask);
+            Application.DoEvents();
+            AssertTrue(reUncheckTask.Result && !cb1.Checked, "TryUncheckTrackedControl re-unchecked TACLCheckBox CB1");
+
+            form.Close();
+        });
+
+        Test("Live Zona-style empty-text Win32 CheckBox + adjacent Static label", () =>
+        {
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNg.Tests");
+            var scanner = new WindowScanner(new InstallerClassifier(testRules));
+
+            using var form = new Form
+            {
+                Text = "Installing Zona",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(60, 60),
+                Size = new Size(520, 220),
+                ShowInTaskbar = false
+            };
+
+            // Full-width top header/banner (must NOT be mis-associated with the checkbox)
+            var header = new Label { Text = "Installing Zona", Location = new Point(16, 10), Size = new Size(460, 24) };
+
+            // Exact Zona PartnerPageWithImage layout: tiny 17x25 empty-text BS_AUTOCHECKBOX Button next to a multi-line Static label
+            var cbOfferEmpty = new CheckBox
+            {
+                Text = string.Empty,
+                Checked = true,
+                FlatStyle = FlatStyle.System,
+                Location = new Point(24, 90),
+                Size = new Size(18, 25)
+            };
+            var lblOffer = new Label
+            {
+                Text = "Install 360 Total Security - reliable protection. Antivirus + cleaning and acceleration of your PC!",
+                Location = new Point(48, 88),
+                Size = new Size(420, 42)
+            };
+
+            // Safe empty-text checkbox next to a desktop shortcut label (must stay checked!)
+            var cbSafeEmpty = new CheckBox
+            {
+                Text = string.Empty,
+                Checked = true,
+                FlatStyle = FlatStyle.System,
+                Location = new Point(24, 142),
+                Size = new Size(18, 25)
+            };
+            var lblSafe = new Label
+            {
+                Text = "Create a shortcut on the desktop",
+                Location = new Point(48, 144),
+                Size = new Size(300, 22)
+            };
+
+            form.Controls.AddRange([header, cbOfferEmpty, lblOffer, cbSafeEmpty, lblSafe]);
+            form.Show();
+            Application.DoEvents();
+
+            var dryEvents = scanner.ScanSingleWindow(form.Handle, dryRun: true);
+            AssertTrue(dryEvents.Any(e => e.Action == ControlAction.Uncheck && e.ControlText.Contains("360 Total Security")), "Dry-run resolved adjacent Static label for empty-text CheckBox");
+            AssertTrue(cbOfferEmpty.Checked, "Dry-run left checkbox checked");
+
+            var liveEvents = scanner.ScanSingleWindow(form.Handle, dryRun: false);
+            Application.DoEvents();
+            AssertTrue(liveEvents.Any(e => e.Action == ControlAction.Uncheck && e.Applied && e.ControlText.Contains("360 Total Security")), "Live scan unchecked Zona-style empty-text CheckBox");
+            AssertFalse(cbOfferEmpty.Checked, "360 Total Security offer checkbox unchecked");
+            AssertTrue(cbSafeEmpty.Checked, "Safe empty-text shortcut checkbox stayed checked");
+
+            form.Close();
+        });
+
+        Test("StartupManager Task Scheduler XML allows battery, disables 72h limit, and repairs legacy tasks", () =>
+        {
+            const string exePath = @"C:\Program Files\Unchecky & Тест\UncheckyNg.exe";
+            const string sid = "S-1-5-21-111111111-222222222-333333333-1001";
+            var xml = StartupManager.BuildElevatedTaskXml(exePath, sid);
+            AssertTrue(xml.Contains("encoding=\"utf-16\"", StringComparison.OrdinalIgnoreCase), "UTF-16 XML declaration present");
+
+            var doc = XDocument.Parse(xml);
+            XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+            var root = doc.Root!;
+            AssertEq("1.2", (string?)root.Attribute("version") ?? "", "Task schema version 1.2");
+            AssertEq(ns, root.Name.Namespace, "Task schema namespace");
+
+            var trigger = root.Descendants(ns + "LogonTrigger").Single();
+            AssertEq("true", trigger.Element(ns + "Enabled")?.Value ?? "", "LogonTrigger enabled");
+            AssertEq("PT3S", trigger.Element(ns + "Delay")?.Value ?? "", "LogonTrigger 3s delay");
+            AssertTrue(trigger.Element(ns + "UserId") is null, "LogonTrigger has no brittle UserId filter");
+
+            var principal = root.Descendants(ns + "Principal").Single();
+            AssertEq(sid, principal.Element(ns + "UserId")?.Value ?? "", "Principal UserId");
+            AssertEq("InteractiveToken", principal.Element(ns + "LogonType")?.Value ?? "", "Principal InteractiveToken");
+            AssertEq("HighestAvailable", principal.Element(ns + "RunLevel")?.Value ?? "", "Principal HighestAvailable");
+
+            var settings = root.Element(ns + "Settings")!;
+            AssertEq("false", settings.Element(ns + "DisallowStartIfOnBatteries")?.Value ?? "", "Runs on battery");
+            AssertEq("false", settings.Element(ns + "StopIfGoingOnBatteries")?.Value ?? "", "Does not stop when unplugged");
+            AssertEq("PT0S", settings.Element(ns + "ExecutionTimeLimit")?.Value ?? "", "No 72h execution limit");
+            AssertEq("true", settings.Element(ns + "StartWhenAvailable")?.Value ?? "", "StartWhenAvailable enabled");
+            AssertEq("false", settings.Element(ns + "IdleSettings")?.Element(ns + "StopOnIdleEnd")?.Value ?? "", "Does not stop on idle end");
+
+            var exec = root.Descendants(ns + "Exec").Single();
+            AssertEq($"\"{exePath}\"", exec.Element(ns + "Command")?.Value ?? "", "Command quoted and XML-escaped cleanly");
+            AssertEq("--minimized", exec.Element(ns + "Arguments")?.Value ?? "", "Minimized argument");
+            AssertEq(@"C:\Program Files\Unchecky & Тест", exec.Element(ns + "WorkingDirectory")?.Value ?? "", "WorkingDirectory unquoted");
+
+            // Healthy XML must not trigger repair
+            AssertFalse(StartupManager.NeedsTaskRepair(xml, exePath), "Healthy XML needs no repair");
+
+            // Legacy schtasks /Create /SC ONLOGON XML must be detected for repair ONLY for the matching exe path
+            const string legacyXml = """
+                <?xml version="1.0" encoding="UTF-16"?>
+                <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                  <Principals>
+                    <Principal id="Author">
+                      <UserId>S-1-5-21-111111111-222222222-333333333-1001</UserId>
+                      <LogonType>InteractiveToken</LogonType>
+                      <RunLevel>HighestAvailable</RunLevel>
+                    </Principal>
+                  </Principals>
+                  <Settings>
+                    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+                    <StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>
+                  </Settings>
+                  <Triggers>
+                    <LogonTrigger>
+                      <StartBoundary>2026-12-23T21:10:00</StartBoundary>
+                    </LogonTrigger>
+                  </Triggers>
+                  <Actions Context="Author">
+                    <Exec>
+                      <Command>"C:\Program Files\UncheckyNg\UncheckyNg.exe"</Command>
+                      <Arguments>--minimized</Arguments>
+                    </Exec>
+                  </Actions>
+                </Task>
+                """;
+            AssertTrue(StartupManager.NeedsTaskRepair(legacyXml, @"C:\Program Files\UncheckyNg\UncheckyNg.exe"), "Legacy broken task detected for matching exe");
+            AssertFalse(StartupManager.NeedsTaskRepair(legacyXml, @"C:\Dev\unchecky-ng\bin\UncheckyNg.exe"), "Dev build does not touch installed task");
+        });
+
+        Test("Minimized tray-only SetVisibleCore stays alive in Application.Run and restores cleanly", () =>
+        {
+            var handleWasCreatedWhileHidden = false;
+            var stayedHiddenInitially = false;
+            var invokeSucceededWhileHidden = false;
+            var becameVisibleAfterShow = false;
+
+            using var form = new HiddenStartupTestForm();
+            var timer = new System.Windows.Forms.Timer { Interval = 50 };
+            var step = 0;
+            timer.Tick += (_, _) =>
+            {
+                step++;
+                if (step == 1)
+                {
+                    handleWasCreatedWhileHidden = form.IsHandleCreated;
+                    stayedHiddenInitially = !form.Visible;
+                    form.BeginInvoke(() => invokeSucceededWhileHidden = true);
+                }
+                else if (step == 2)
+                {
+                    form.RestoreWindow();
+                }
+                else if (step == 3)
+                {
+                    becameVisibleAfterShow = form.Visible && form.ShowInTaskbar && form.WindowState == FormWindowState.Normal;
+                    timer.Stop();
+                    form.Close();
+                }
+            };
+            timer.Start();
+            Application.Run(form);
+            timer.Dispose();
+
+            AssertTrue(handleWasCreatedWhileHidden, "Handle created while suppressed hidden");
+            AssertTrue(stayedHiddenInitially, "Initial show stayed hidden without flashing");
+            AssertTrue(invokeSucceededWhileHidden, "BeginInvoke worked while hidden");
+            AssertTrue(becameVisibleAfterShow, "RestoreWindow made form visible cleanly without ending Application.Run");
+        });
+
+        Test("English localization has zero Cyrillic across UiStrings, built-in rules, MainForm live switch, and SetupEngine", () =>
+        {
+            var cyrillicRx = new Regex(@"[\u0400-\u04FF]");
+
+            // 1. Every property on UiStrings.English must be non-empty and contain zero Cyrillic
+            foreach (var prop in typeof(UiStrings).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (prop.PropertyType != typeof(string))
+                    continue;
+                var enVal = (string?)prop.GetValue(UiStrings.English);
+                var ruVal = (string?)prop.GetValue(UiStrings.Russian);
+                AssertTrue(!string.IsNullOrWhiteSpace(enVal), $"UiStrings.English.{prop.Name} is non-empty");
+                AssertTrue(!string.IsNullOrWhiteSpace(ruVal), $"UiStrings.Russian.{prop.Name} is non-empty");
+                AssertFalse(cyrillicRx.IsMatch(enVal!), $"UiStrings.English.{prop.Name} has no Cyrillic ('{enVal}')");
+            }
+
+            // 2. Built-in blocked rule names and logged BlockProcess event texts localize cleanly in EN/RU while preserving custom names
+            foreach (var r in DefaultRules.Create().BlockedApps)
+            {
+                var enName = UiStrings.English.FormatBlockedRuleName(r);
+                AssertFalse(cyrillicRx.IsMatch(enName), $"Built-in block rule '{r.Id}' localized to EN ('{enName}')");
+
+                var ev = new ScanEvent(DateTimeOffset.Now, "360se", 42, "", $"{r.Name} (360se11.1.1068.0.exe)", ControlAction.BlockProcess, true, false, "test");
+                var enControl = UiStrings.English.FormatEventControlText(ev);
+                AssertFalse(cyrillicRx.IsMatch(enControl), $"BlockProcess log control text '{r.Id}' localized to EN ('{enControl}')");
+                AssertTrue(enControl.EndsWith("(360se11.1.1068.0.exe)", StringComparison.Ordinal), "Process suffix preserved in localized log text");
+
+                var ruRoundTrip = UiStrings.Russian.FormatEventControlText(ev with { ControlText = enControl });
+                AssertTrue(ruRoundTrip.StartsWith(UiStrings.Russian.FormatBlockedRuleName(r), StringComparison.Ordinal), "EN -> RU log text round-trip works");
+            }
+            var customRule = new BlockedAppRule { Id = "custom-1", Name = "My Custom App" };
+            AssertEq("My Custom App", UiStrings.English.FormatBlockedRuleName(customRule), "Custom block rule name preserved");
+
+            // 3. Live MainForm switching ru -> en updates every tab, column, button, label, checkbox, tray item, and built-in block row
+            using (var mainForm = new MainForm(forceMinimized: true))
+            {
+                mainForm.SetLanguage("ru");
+                AssertTrue(cyrillicRx.IsMatch(mainForm.Text), "MainForm switched to RU");
+
+                mainForm.SetLanguage("en");
+                AssertFalse(cyrillicRx.IsMatch(mainForm.Text), $"MainForm.Text in EN has no Cyrillic ('{mainForm.Text}')");
+
+                var leaked = new List<string>();
+                void Walk(Control parent)
+                {
+                    foreach (Control c in parent.Controls)
+                    {
+                        if (c is TextBox tb && tb.Multiline && tb.ReadOnly)
+                        {
+                            // Skip raw rules.json JSON preview (contains Russian installer detection regexes by design)
+                            if (tb.Text.Contains("\"schemaVersion\"", StringComparison.Ordinal))
+                                continue;
+                        }
+                        if (!string.IsNullOrWhiteSpace(c.Text) && cyrillicRx.IsMatch(c.Text))
+                            leaked.Add($"{c.GetType().Name}: '{c.Text}'");
+
+                        if (c is ListView lv)
+                        {
+                            foreach (ColumnHeader col in lv.Columns)
+                            {
+                                if (cyrillicRx.IsMatch(col.Text))
+                                    leaked.Add($"ColumnHeader: '{col.Text}'");
+                            }
+                            if (lv.CheckBoxes)
+                            {
+                                foreach (ListViewItem item in lv.Items)
+                                {
+                                    foreach (ListViewItem.ListViewSubItem sub in item.SubItems)
+                                    {
+                                        if (cyrillicRx.IsMatch(sub.Text))
+                                            leaked.Add($"BlockRuleSubItem: '{sub.Text}'");
+                                    }
+                                }
+                            }
+                        }
+
+                        if (c.HasChildren)
+                            Walk(c);
+                    }
+                }
+                Walk(mainForm);
+                AssertEq(0, leaked.Count, $"Zero Cyrillic controls in MainForm EN mode (leaked: {string.Join("; ", leaked)})");
+            }
+
+            // 3b. OfferWarningForm in EN mode has zero Cyrillic (both re-check and custom-revert variants)
+            foreach (var sampleWarn in new[]
+            {
+                new ScanEvent(DateTimeOffset.Now, "demo_setup", 10, "Demo Setup", "Install optional toolbar", ControlAction.WarnRechecked, false, false, "test", ControlKey: "k1"),
+                new ScanEvent(DateTimeOffset.Now, "msiexec", 11, "OpenOffice 4.1.17 - Installation Wizard", "Typical", ControlAction.WarnCustomReverted, false, false, "test", ControlKey: "k2")
+            })
+            {
+                using var warnForm = new OfferWarningForm(sampleWarn, UiStrings.English, () => true);
+                var leakedWarn = new List<string>();
+                if (cyrillicRx.IsMatch(warnForm.Text)) leakedWarn.Add(warnForm.Text);
+                void WalkWarn(Control parent)
+                {
+                    foreach (Control c in parent.Controls)
+                    {
+                        if (!string.IsNullOrWhiteSpace(c.Text) && cyrillicRx.IsMatch(c.Text))
+                            leakedWarn.Add(c.Text);
+                        if (c.HasChildren) WalkWarn(c);
+                    }
+                }
+                WalkWarn(warnForm);
+                AssertEq(0, leakedWarn.Count, $"Zero Cyrillic in OfferWarningForm ({sampleWarn.Action}) EN mode (leaked: {string.Join("; ", leakedWarn)})");
+            }
+
+            // 4. SetupEngine Install & Uninstall progress messages in English contain zero Cyrillic
+            var tmpRoot = Path.Combine(Path.GetTempPath(), $"UncheckyNgLocSetup_{Guid.NewGuid():N}");
+            var payloadSrc = Path.Combine(tmpRoot, "src");
+            var payloadZip = Path.Combine(tmpRoot, "payload.zip");
+            var installDir = Path.Combine(tmpRoot, "installed");
+            Directory.CreateDirectory(payloadSrc);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(payloadSrc, "UncheckyNg.exe"), [0x4D, 0x5A, 0x90, 0x00]);
+                ZipFile.CreateFromDirectory(payloadSrc, payloadZip);
+
+                var progressMsgs = new List<string>();
+                var syncProgress = new SyncProgress<(int Percent, string Message)>(p => progressMsgs.Add(p.Message));
+
+                SetupEngine.Install(new InstallOptions
+                {
+                    InstallDir = installDir,
+                    ExternalPayloadZip = payloadZip,
+                    Language = "en",
+                    CreateStartMenuShortcut = false,
+                    CreateDesktopShortcut = false,
+                    EnableAutostart = false,
+                    ApplyHostsBlock = false,
+                    CleanLegacySystemBlocks = false,
+                    LaunchAfterInstall = false,
+                    RegisterInWindows = false,
+                    StopRunningInstances = false
+                }, syncProgress);
+
+                SetupEngine.Uninstall(new UninstallOptions
+                {
+                    InstallDir = installDir,
+                    Language = "en",
+                    RemoveHostsBlock = false,
+                    RemoveUserData = false,
+                    UnregisterFromWindows = false,
+                    RemoveShortcuts = false,
+                    RemoveAutostart = false,
+                    StopRunningInstances = false,
+                    ScheduleSelfDelete = false
+                }, syncProgress);
+
+                AssertTrue(progressMsgs.Count >= 4, "Captured SetupEngine progress messages");
+                var leakedSetup = progressMsgs.Where(m => cyrillicRx.IsMatch(m)).ToList();
+                AssertEq(0, leakedSetup.Count, $"SetupEngine EN progress has zero Cyrillic (leaked: {string.Join("; ", leakedSetup)})");
+            }
+            finally
+            {
+                try { Directory.Delete(tmpRoot, recursive: true); } catch { }
+            }
+        });
+
+        Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+
+    private sealed class HiddenStartupTestForm : Form
+    {
+        private bool _suppressInitialShow = true;
+
+        public HiddenStartupTestForm()
+        {
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-2000, -2000);
+            Size = new Size(200, 120);
+            _ = Handle;
+        }
+
+        public void RestoreWindow()
+        {
+            _suppressInitialShow = false;
+            ShowInTaskbar = true;
+            if (!Visible)
+                Show();
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (_suppressInitialShow && value)
+            {
+                _suppressInitialShow = false;
+                if (!IsHandleCreated)
+                    CreateHandle();
+                base.SetVisibleCore(false);
+                return;
+            }
+            base.SetVisibleCore(value);
+        }
+    }
+
+    private static void PumpUntilDone(Task task)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(6);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            Application.DoEvents();
+            Thread.Sleep(15);
+        }
+        if (!task.IsCompleted)
+            throw new TimeoutException("Background scan task timed out");
+    }
+
+    private static byte[] RenderSyntheticCheckBox(
+        int width, int height, Color bg, Color tlBorder, Color brBorder, Color boxFill, Color checkColor, bool checkedGlyph)
+    {
+        using var bmp = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(bg);
+            const int bx = 4, by = 4, s = 16;
+            using (var fillBrush = new SolidBrush(boxFill))
+                g.FillRectangle(fillBrush, bx + 1, by + 1, s - 2, s - 2);
+            using (var tlPen = new Pen(tlBorder, 1))
+            {
+                g.DrawLine(tlPen, bx, by, bx + s - 1, by);
+                g.DrawLine(tlPen, bx, by, bx, by + s - 1);
+            }
+            using (var brPen = new Pen(brBorder, 1))
+            {
+                g.DrawLine(brPen, bx, by + s - 1, bx + s - 1, by + s - 1);
+                g.DrawLine(brPen, bx + s - 1, by, bx + s - 1, by + s - 1);
+            }
+            if (checkedGlyph)
+            {
+                using var chkPen = new Pen(checkColor, 2f);
+                g.DrawLines(chkPen, [new Point(bx + 3, by + 8), new Point(bx + 7, by + 12), new Point(bx + 13, by + 4)]);
+            }
+        }
+
+        var rect = new Rectangle(0, 0, width, height);
+        var data = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            var buf = new byte[width * height * 4];
+            Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+            return buf;
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    /// <summary>
+    /// Native Win32 child window registered under exact class name "TACLCheckBox" with WS_CHILD|WS_VISIBLE|WS_TABSTOP
+    /// (GWL_STYLE & 0xF == 0), zero BM_GETCHECK/BM_CLICK support, zero UIA TogglePattern — faithfully replicating
+    /// Delphi ACL TACLCheckBox in AIMP 5.40.
+    /// </summary>
+    private sealed class FakeAclCheckBox : IDisposable
+    {
+        private const string WindowClassName = "TACLCheckBox";
+        private static readonly WndProcDelegate SharedWndProc = StaticWndProc;
+        private static readonly Dictionary<nint, FakeAclCheckBox> Instances = [];
+        private static bool _classRegistered;
+
+        private bool _checked;
+        private bool _pressed;
+        private readonly string _caption;
+        public nint Handle { get; }
+
+        public bool Checked
+        {
+            get => _checked;
+            set
+            {
+                _checked = value;
+                InvalidateRect(Handle, 0, true);
+                UpdateWindow(Handle);
+            }
+        }
+
+        public FakeAclCheckBox(nint parentHwnd, string caption, int x, int y, int w, int h, bool initialChecked)
+        {
+            EnsureRegistered();
+            _caption = caption;
+            _checked = initialChecked;
+            // Exact style flags of Delphi TACLCheckBox: WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP (0x54010000)
+            Handle = CreateWindowExW(0, WindowClassName, caption, 0x54010000, x, y, w, h, parentHwnd, 0, GetModuleHandleW(null), 0);
+            if (Handle == 0)
+                throw new InvalidOperationException($"Failed to create FakeAclCheckBox: {Marshal.GetLastWin32Error()}");
+            Instances[Handle] = this;
+            InvalidateRect(Handle, 0, true);
+            UpdateWindow(Handle);
+        }
+
+        private static void EnsureRegistered()
+        {
+            if (_classRegistered) return;
+            var wc = new WNDCLASSEXW
+            {
+                cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(),
+                style = 0x0003,
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(SharedWndProc),
+                hInstance = GetModuleHandleW(null),
+                lpszClassName = WindowClassName
+            };
+            RegisterClassExW(ref wc);
+            _classRegistered = true;
+        }
+
+        private static nint StaticWndProc(nint hwnd, uint msg, nint wParam, nint lParam)
+        {
+            if (Instances.TryGetValue(hwnd, out var self))
+            {
+                switch (msg)
+                {
+                    case 0x000F: // WM_PAINT
+                        self.OnPaint();
+                        return 0;
+                    case 0x0201: // WM_LBUTTONDOWN
+                        self._pressed = true;
+                        return 0;
+                    case 0x0202: // WM_LBUTTONUP
+                        if (self._pressed)
+                        {
+                            self._pressed = false;
+                            self.Checked = !self.Checked;
+                        }
+                        return 0;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        private void OnPaint()
+        {
+            var hdc = BeginPaint(Handle, out var ps);
+            try
+            {
+                GetClientRect(Handle, out var rc);
+                using var g = Graphics.FromHdc(hdc);
+                g.Clear(Color.White);
+                const int bx = 4, s = 16;
+                var by = Math.Max(2, (rc.Bottom - s) / 2);
+                using (var pen = new Pen(Color.FromArgb(64, 64, 64), 1))
+                    g.DrawRectangle(pen, bx, by, s - 1, s - 1);
+                if (_checked)
+                {
+                    using var chkPen = new Pen(Color.FromArgb(40, 40, 40), 2f);
+                    g.DrawLines(chkPen, [new Point(bx + 3, by + 8), new Point(bx + 7, by + 12), new Point(bx + 13, by + 4)]);
+                }
+                using var font = new Font("Segoe UI", 9f);
+                TextRenderer.DrawText(g, _caption, font, new Point(bx + s + 6, Math.Max(2, by - 1)), Color.Black);
+            }
+            finally
+            {
+                EndPaint(Handle, ref ps);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Handle != 0)
+            {
+                Instances.Remove(Handle);
+                DestroyWindow(Handle);
+            }
+        }
+
+        private delegate nint WndProcDelegate(nint hwnd, uint msg, nint wParam, nint lParam);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WNDCLASSEXW
+        {
+            public uint cbSize, style;
+            public nint lpfnWndProc;
+            public int cbClsExtra, cbWndExtra;
+            public nint hInstance, hIcon, hCursor, hbrBackground;
+            public string? lpszMenuName;
+            public string lpszClassName;
+            public nint hIconSm;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PAINTSTRUCT
+        {
+            public nint hdc;
+            public bool fErase;
+            public RECT rcPaint;
+            public bool fRestore, fIncUpdate;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+            public byte[] rgbReserved;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern nint GetModuleHandleW(string? lpModuleName);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern nint CreateWindowExW(uint exStyle, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint param);
+        [DllImport("user32.dll")]
+        private static extern bool DestroyWindow(nint hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern nint DefWindowProcW(nint hwnd, uint msg, nint wParam, nint lParam);
+        [DllImport("user32.dll")]
+        private static extern nint BeginPaint(nint hwnd, out PAINTSTRUCT lpPaint);
+        [DllImport("user32.dll")]
+        private static extern bool EndPaint(nint hwnd, ref PAINTSTRUCT lpPaint);
+        [DllImport("user32.dll")]
+        private static extern bool GetClientRect(nint hwnd, out RECT lpRect);
+        [DllImport("user32.dll")]
+        private static extern bool InvalidateRect(nint hwnd, nint lpRect, bool bErase);
+        [DllImport("user32.dll")]
+        private static extern bool UpdateWindow(nint hwnd);
+    }
+
+    private static ControlCandidate CheckBox(string text, bool isChecked = true) =>
+        new("cb", ControlKind.CheckBox, text, isChecked, true, true, 1, "Button", [], false);
+
+    private static ControlCandidate Button(string text) =>
+        new("btn", ControlKind.Button, text, false, true, true, 1, "Button", [], false);
+
+    private static void AssertAction(InstallerClassifier classifier, WindowCandidate win, ControlCandidate ctrl, ControlAction expected, string label)
+    {
+        var res = classifier.ClassifyControl(win, ctrl);
+        if (res.Action != expected)
+            throw new Exception($"{label}: expected {expected}, got {res.Action} ({res.Reason})");
+    }
+
+    private static void AssertTrue(bool cond, string label)
+    {
+        if (!cond) throw new Exception($"Expected true: {label}");
+    }
+
+    private static void AssertFalse(bool cond, string label)
+    {
+        if (cond) throw new Exception($"Expected false: {label}");
+    }
+
+    private static void AssertEq<T>(T expected, T actual, string label)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new Exception($"{label}: expected '{expected}', got '{actual}'");
+    }
+
+    private static void Test(string name, Action body)
+    {
+        try
+        {
+            body();
+            _passed++;
+            Console.WriteLine($"  [PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"  [FAIL] {name} -> {ex.Message}");
+        }
+    }
+}

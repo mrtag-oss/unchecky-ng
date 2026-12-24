@@ -1,0 +1,1355 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Automation;
+
+namespace UncheckyNg.Core;
+
+/// <summary>
+/// Safe, injection-free installer scanner using Win32 window messages (with timeouts),
+/// Windows UI Automation API, and visual inspection for custom owner-drawn checkboxes
+/// (such as Delphi TACLCheckBox in AIMP).
+/// </summary>
+public sealed class WindowScanner
+{
+    private enum TrackedControlMode { Win32, Uia, OwnerDraw, Win32Radio, UiaRadio }
+
+    private sealed record TrackedUncheckedControl(
+        TrackedControlMode Mode,
+        nint WindowHwnd,
+        nint ControlHwnd,
+        int ClickX,
+        int ClickY,
+        string? UiaRuntimeId
+    );
+
+    private readonly InstallerClassifier _classifier;
+    private readonly HashSet<string> _handledControls = new(StringComparer.Ordinal);
+    private readonly HashSet<nint> _seenWindows = [];
+    private readonly HashSet<string> _warnedUipiControls = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TrackedUncheckedControl> _uncheckedOfferControls = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _warnedRecheckedControls = new(StringComparer.Ordinal);
+    private readonly Lock _stateLock = new();
+
+    public WindowScanner(InstallerClassifier classifier)
+    {
+        _classifier = classifier;
+    }
+
+    public string? LastScanDiagnostic { get; private set; }
+
+    public void ResetSessionState()
+    {
+        lock (_stateLock)
+        {
+            _handledControls.Clear();
+            _seenWindows.Clear();
+            _warnedUipiControls.Clear();
+            _uncheckedOfferControls.Clear();
+            _warnedRecheckedControls.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Re-applies the safe state to a previously tracked offer checkbox or Custom radio button
+    /// (invoked when the user clicks "Uncheck it again" or "Switch back to Custom" on a warning popup).
+    /// </summary>
+    public bool TryRestoreTrackedControl(string? controlKey) => TryUncheckTrackedControl(controlKey);
+
+    public bool TryUncheckTrackedControl(string? controlKey)
+    {
+        if (string.IsNullOrWhiteSpace(controlKey))
+            return false;
+
+        TrackedUncheckedControl? target;
+        lock (_stateLock)
+        {
+            if (!_uncheckedOfferControls.TryGetValue(controlKey, out target))
+                return false;
+        }
+
+        var restoredOk = false;
+        try
+        {
+            switch (target.Mode)
+            {
+                case TrackedControlMode.Win32:
+                    if (target.ControlHwnd != 0 && IsWindowVisible(target.ControlHwnd) && IsWindowEnabled(target.ControlHwnd))
+                    {
+                        if (SendMessageInt(target.ControlHwnd, BM_GETCHECK, 0, 0) == BST_CHECKED)
+                            restoredOk = TryUncheckWin32(target.ControlHwnd);
+                        else
+                            restoredOk = true;
+                    }
+                    break;
+
+                case TrackedControlMode.Win32Radio:
+                    if (target.ControlHwnd != 0 && IsWindowVisible(target.ControlHwnd) && IsWindowEnabled(target.ControlHwnd))
+                    {
+                        if (SendMessageInt(target.ControlHwnd, BM_GETCHECK, 0, 0) != BST_CHECKED)
+                            restoredOk = TrySelectWin32Radio(target.ControlHwnd);
+                        else
+                            restoredOk = true;
+                    }
+                    break;
+
+                case TrackedControlMode.OwnerDraw:
+                    if (target.ControlHwnd != 0 && IsWindowVisible(target.ControlHwnd) && IsWindowEnabled(target.ControlHwnd))
+                    {
+                        var visual = CustomCheckBoxInspector.CaptureAndAnalyze(target.ControlHwnd, target.WindowHwnd);
+                        if (visual.State == VisualCheckState.Checked)
+                            restoredOk = TryUncheckCustomOwnerDrawn(target.ControlHwnd, target.WindowHwnd, visual.ClickX, visual.ClickY);
+                        else if (visual.State == VisualCheckState.Unchecked)
+                            restoredOk = true;
+                    }
+                    break;
+
+                case TrackedControlMode.Uia:
+                    restoredOk = TryUncheckUiaTracked(target);
+                    break;
+
+                case TrackedControlMode.UiaRadio:
+                    restoredOk = TrySelectUiaRadioTracked(target);
+                    break;
+            }
+        }
+        catch
+        {
+            restoredOk = false;
+        }
+
+        if (restoredOk)
+            ClearRecheckWarning(controlKey);
+
+        return restoredOk;
+    }
+
+    public IReadOnlyList<ScanEvent> ScanOnce(bool dryRun, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    {
+        var results = new List<ScanEvent>();
+        var currentHwnds = new HashSet<nint>();
+        var procCache = new Dictionary<int, string>();
+        var selfPid = Environment.ProcessId;
+
+        var topWindows = EnumerateTopLevelWindows();
+        foreach (var hwnd in topWindows)
+        {
+            currentHwnds.Add(hwnd);
+            if (!IsWindowVisible(hwnd))
+                continue;
+
+            GetWindowThreadProcessId(hwnd, out var pidUint);
+            var pid = (int)pidUint;
+            if (pid == 0 || pid == selfPid)
+                continue;
+
+            if (!procCache.TryGetValue(pid, out var procName))
+            {
+                procName = TryGetProcessName(pid);
+                procCache[pid] = procName;
+            }
+
+            var window = new WindowCandidate(
+                hwnd,
+                pid,
+                procName,
+                GetClassNameSafe(hwnd),
+                GetWindowTextSafe(hwnd));
+
+            if (!_classifier.IsInstallerWindow(window, userExcludedProcesses))
+                continue;
+
+            ScanMatchedWindow(window, dryRun, results);
+        }
+
+        // Prune tracking keys for closed windows so new windows with recycled HWNDs are fresh.
+        lock (_stateLock)
+        {
+            _seenWindows.RemoveWhere(h => !currentHwnds.Contains(h));
+            PruneKeySet(_handledControls, currentHwnds);
+            PruneKeySet(_warnedUipiControls, currentHwnds);
+            PruneKeySet(_warnedRecheckedControls, currentHwnds);
+            PruneKeyDict(_uncheckedOfferControls, currentHwnds);
+        }
+
+        return results;
+    }
+
+    public IReadOnlyList<ScanEvent> ScanSingleWindow(nint hwnd, bool dryRun, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    {
+        var results = new List<ScanEvent>();
+        if (!IsWindowVisible(hwnd))
+            return results;
+
+        GetWindowThreadProcessId(hwnd, out var pidUint);
+        var pid = (int)pidUint;
+        var window = new WindowCandidate(
+            hwnd,
+            pid,
+            TryGetProcessName(pid),
+            GetClassNameSafe(hwnd),
+            GetWindowTextSafe(hwnd));
+
+        if (!_classifier.IsInstallerWindow(window, userExcludedProcesses))
+            return results;
+
+        ScanMatchedWindow(window, dryRun, results);
+        return results;
+    }
+
+    private void ScanMatchedWindow(WindowCandidate window, bool dryRun, List<ScanEvent> results)
+    {
+        var uipiBlocked = ProcessPrivilegeHelper.IsUipiBlocked(window.ProcessId);
+
+        // Tier 1: Native Win32 buttons/checkboxes/radios (BM_GETCHECK / BM_CLICK).
+        var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates) = ScanWin32Controls(window, dryRun, uipiBlocked, results);
+
+        // Tier 2: Windows UI Automation (WPF, Electron, WebView2, WinForms owner-drawn, MSAA/UIA).
+        var handledByUia = ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
+
+        // Tier 3: Custom owner-drawn non-UIA checkboxes (e.g. Delphi TACLCheckBox in AIMP, TAxCheckBox, TRzCheckBox).
+        ScanCustomOwnerDrawnCheckBoxes(window, dryRun, uipiBlocked, handledWin32, handledByUia, customOwnerDrawnCheckBoxes, labelCandidates, results);
+    }
+
+    private (HashSet<nint> Handled, List<nint> Unhandled, List<nint> CustomCheckBoxes, List<AdjacentLabelCandidate> Labels) ScanWin32Controls(
+        WindowCandidate window,
+        bool dryRun,
+        bool uipiBlocked,
+        List<ScanEvent> results)
+    {
+        var handledHwnds = new HashSet<nint>();
+        var unhandledHwnds = new List<nint>();
+        var customCheckBoxes = new List<nint>();
+        var labelCandidates = new List<AdjacentLabelCandidate>();
+        var children = EnumerateChildWindows(window.Handle);
+        if (children.Count == 0)
+            return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates);
+
+        // Group sibling radio buttons by parent window handle.
+        var byParent = new Dictionary<nint, List<(nint Hwnd, ControlKind Kind, string Text, bool Checked, bool Enabled, bool Visible, string ClassName)>>();
+
+        foreach (var child in children)
+        {
+            var cls = GetClassNameSafe(child);
+            var isNativeBtnClass = IsNativeWin32ButtonClass(cls);
+            var isCustomCbClass = IsCustomCheckBoxClassName(cls);
+            var isCustomRbClass = IsCustomRadioButtonClassName(cls);
+
+            if (!isNativeBtnClass && !isCustomCbClass && !isCustomRbClass)
+            {
+                if (IsWindowVisible(child))
+                {
+                    unhandledHwnds.Add(child);
+                    TryCollectLabelCandidate(child, cls, labelCandidates);
+                }
+                continue;
+            }
+
+            var style = (uint)GetWindowLongPtrSafe(child, GWL_STYLE);
+            var btnType = style & BS_TYPEMASK;
+
+            ControlKind kind;
+            if (btnType is BS_CHECKBOX or BS_AUTOCHECKBOX or BS_3STATE or BS_AUTO3STATE)
+            {
+                kind = ControlKind.CheckBox;
+            }
+            else if (btnType is BS_RADIOBUTTON or BS_AUTORADIOBUTTON)
+            {
+                kind = ControlKind.RadioButton;
+            }
+            else if (isNativeBtnClass && btnType is BS_PUSHBUTTON or BS_DEFPUSHBUTTON)
+            {
+                kind = ControlKind.Button;
+            }
+            else
+            {
+                // Owner-drawn or custom non-Win32-BUTTON control (e.g. WinForms FlatStyle.Standard BS_OWNERDRAW,
+                // or Delphi TACLCheckBox / TAxCheckBox with style & 0xF == 0): defer to UIA and Tier 3 inspector.
+                if (IsWindowVisible(child))
+                {
+                    unhandledHwnds.Add(child);
+                    if (isCustomCbClass)
+                        customCheckBoxes.Add(child);
+                }
+                continue;
+            }
+
+            handledHwnds.Add(child);
+            var visible = IsWindowVisible(child);
+            var enabled = IsWindowEnabled(child);
+            var text = GetWindowTextSafe(child);
+            var isChecked = false;
+            if (kind is ControlKind.CheckBox or ControlKind.RadioButton)
+                isChecked = SendMessageInt(child, BM_GETCHECK, 0, 0) == BST_CHECKED;
+
+            var parent = GetParent(child);
+            if (!byParent.TryGetValue(parent, out var list))
+            {
+                list = [];
+                byParent[parent] = list;
+            }
+            list.Add((child, kind, text, isChecked, enabled, visible, cls));
+        }
+
+        foreach (var (_, group) in byParent)
+        {
+            // Resolve adjacent Static/SysLink/RichEdit labels for empty-text checkboxes/radios
+            // (used by Zona PartnerPageWithImage, NSIS nsDialogs, and custom Win32 wizards).
+            var resolvedGroup = group.Select(c =>
+            {
+                var resolvedText = c.Text;
+                if (string.IsNullOrWhiteSpace(resolvedText) &&
+                    c.Visible &&
+                    c.Kind is ControlKind.CheckBox or ControlKind.RadioButton &&
+                    labelCandidates.Count > 0)
+                {
+                    resolvedText = FindAdjacentLabelText(c.Hwnd, labelCandidates);
+                }
+                return (c.Hwnd, c.Kind, Text: resolvedText, c.Checked, c.Enabled, c.Visible, c.ClassName);
+            }).ToList();
+
+            var checkedExpressRadio = resolvedGroup.FirstOrDefault(c =>
+                c.Kind == ControlKind.RadioButton &&
+                c.Checked &&
+                _classifier.IsExpressRadioText(c.Text));
+            var hasCheckedExpress = checkedExpressRadio.Hwnd != 0;
+            var checkedExpressText = hasCheckedExpress ? InstallerClassifier.NormalizeText(checkedExpressRadio.Text) : string.Empty;
+            var siblingTexts = resolvedGroup.Select(c => c.Text).ToList();
+
+            foreach (var c in resolvedGroup)
+            {
+                var sig = $"win32:{c.Kind}:{c.Hwnd}";
+                var normalizedText = InstallerClassifier.NormalizeText(c.Text);
+                var sessionKey = $"{window.Handle}:{window.ProcessId}:{sig}:{normalizedText}";
+
+                // If UncheckyNg previously unchecked this offer checkbox and it is currently unchecked,
+                // reset the re-check warning latch so a future re-check will warn again cleanly.
+                if (c.Kind == ControlKind.CheckBox && !c.Checked)
+                {
+                    ClearRecheckWarning(sessionKey);
+                    continue;
+                }
+
+                // If UncheckyNg previously selected this Custom radio and it is currently selected,
+                // reset the revert warning latch so switching back to Express/Typical warns again cleanly.
+                if (c.Kind == ControlKind.RadioButton && c.Checked)
+                {
+                    ClearRecheckWarning(sessionKey);
+                    continue;
+                }
+
+                var candidate = new ControlCandidate(
+                    sig,
+                    c.Kind,
+                    c.Text,
+                    c.Checked,
+                    c.Enabled,
+                    c.Visible,
+                    c.Hwnd,
+                    c.ClassName,
+                    siblingTexts,
+                    hasCheckedExpress);
+
+                var decision = _classifier.ClassifyControl(window, candidate);
+                if (decision.Action == ControlAction.None)
+                    continue;
+
+                if (uipiBlocked && !dryRun && decision.Action is ControlAction.Uncheck or ControlAction.SelectCustomOption)
+                {
+                    if (MarkUipiWarningIfNew(sessionKey))
+                        results.Add(CreateUipiBlockedEvent(window, normalizedText, decision));
+                    continue;
+                }
+
+                if (!MarkIfNew(sessionKey, dryRun))
+                {
+                    if (!dryRun &&
+                        c.Kind == ControlKind.CheckBox &&
+                        c.Checked &&
+                        decision.Action == ControlAction.Uncheck &&
+                        IsTrackedUncheckedOffer(sessionKey) &&
+                        MarkRecheckWarningIfNew(sessionKey))
+                    {
+                        results.Add(CreateRecheckedWarningEvent(window, normalizedText, decision, sessionKey));
+                    }
+                    else if (!dryRun &&
+                        c.Kind == ControlKind.RadioButton &&
+                        !c.Checked &&
+                        hasCheckedExpress &&
+                        decision.Action == ControlAction.SelectCustomOption &&
+                        IsTrackedUncheckedOffer(sessionKey) &&
+                        MarkRecheckWarningIfNew(sessionKey))
+                    {
+                        results.Add(CreateCustomRevertedWarningEvent(window, checkedExpressText, normalizedText, decision, sessionKey));
+                    }
+                    continue;
+                }
+
+                var applied = false;
+                if (!dryRun)
+                {
+                    applied = decision.Action switch
+                    {
+                        ControlAction.Uncheck => TryUncheckWin32(c.Hwnd),
+                        ControlAction.SelectCustomOption => TrySelectWin32Radio(c.Hwnd),
+                        _ => false
+                    };
+                    if (applied && decision.Action == ControlAction.Uncheck)
+                    {
+                        TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                            TrackedControlMode.Win32, window.Handle, c.Hwnd, 0, 0, null));
+                    }
+                    else if (applied && decision.Action == ControlAction.SelectCustomOption)
+                    {
+                        TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                            TrackedControlMode.Win32Radio, window.Handle, c.Hwnd, 0, 0, null));
+                    }
+                }
+
+                results.Add(new ScanEvent(
+                    DateTimeOffset.Now,
+                    window.ProcessName,
+                    window.ProcessId,
+                    window.Title,
+                    normalizedText,
+                    decision.Action,
+                    applied,
+                    dryRun,
+                    decision.Reason,
+                    ControlKey: sessionKey));
+            }
+        }
+
+        return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates);
+    }
+
+    private HashSet<nint> ScanUiAutomationControls(
+        WindowCandidate window,
+        bool dryRun,
+        bool uipiBlocked,
+        HashSet<nint> handledWin32Hwnds,
+        List<nint> unhandledChildHwnds,
+        List<AdjacentLabelCandidate> labelCandidates,
+        List<ScanEvent> results)
+    {
+        var handledByUia = new HashSet<nint>();
+
+        try
+        {
+            LastScanDiagnostic = null;
+            var candidateElements = new List<AutomationElement>();
+
+            // Pass 1: UIA tree descendants (finds windowless WPF/Electron/WebView2 controls).
+            var root = AutomationElement.FromHandle(window.Handle);
+            if (root is not null)
+            {
+                var condition = new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+
+                var elements = root.FindAll(TreeScope.Descendants, condition);
+                foreach (AutomationElement el in elements)
+                    candidateElements.Add(el);
+            }
+
+            // Pass 2: Direct FromHandle on unhandled visible child HWNDs (works around UIA2
+            // skipping nested owner-drawn WinForms/Delphi child HWNDs in FindAll).
+            foreach (var childHwnd in unhandledChildHwnds)
+            {
+                try
+                {
+                    var childEl = AutomationElement.FromHandle(childHwnd);
+                    if (childEl is not null)
+                        candidateElements.Add(childEl);
+                }
+                catch { }
+            }
+
+            var seenRuntimeIds = new HashSet<string>(StringComparer.Ordinal);
+            var radioGroups = new Dictionary<string, List<(AutomationElement El, string Text, bool Checked)>>();
+
+            foreach (var el in candidateElements)
+            {
+                try
+                {
+                    var hwndInt = el.Current.NativeWindowHandle;
+                    var cls = el.Current.ClassName ?? string.Empty;
+                    // Skip only native Win32 button HWNDs already inspected in ScanWin32Controls.
+                    if (hwndInt != 0 && handledWin32Hwnds.Contains(hwndInt))
+                        continue;
+
+                    var ct = el.Current.ControlType;
+                    if (ct != ControlType.CheckBox && ct != ControlType.RadioButton && ct != ControlType.Button)
+                        continue;
+
+                    var name = el.Current.Name ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(name) && (ct == ControlType.CheckBox || ct == ControlType.RadioButton))
+                    {
+                        try
+                        {
+                            var labeledBy = el.Current.LabeledBy;
+                            if (labeledBy is not null)
+                                name = labeledBy.Current.Name ?? string.Empty;
+                        }
+                        catch { }
+
+                        if (string.IsNullOrWhiteSpace(name) && hwndInt != 0 && labelCandidates.Count > 0)
+                            name = FindAdjacentLabelText(hwndInt, labelCandidates);
+                    }
+
+                    var enabled = el.Current.IsEnabled;
+                    var visible = !el.Current.IsOffscreen;
+                    if (!enabled || !visible || string.IsNullOrWhiteSpace(name))
+                        continue;
+
+                    var runtimeId = string.Join('.', el.GetRuntimeId());
+                    if (!seenRuntimeIds.Add(runtimeId))
+                        continue;
+
+                    if (ct == ControlType.CheckBox)
+                    {
+                        if (!el.TryGetCurrentPattern(TogglePattern.Pattern, out var patObj) || patObj is not TogglePattern toggle)
+                            continue;
+
+                        if (hwndInt != 0)
+                            handledByUia.Add(hwndInt);
+
+                        var isChecked = toggle.Current.ToggleState == ToggleState.On;
+                        var normalizedName = InstallerClassifier.NormalizeText(name);
+                        var sessionKey = $"{window.Handle}:{window.ProcessId}:uia:{runtimeId}:{normalizedName}";
+
+                        if (!isChecked)
+                        {
+                            ClearRecheckWarning(sessionKey);
+                            continue;
+                        }
+
+                        var candidate = new ControlCandidate(
+                            $"uia:cb:{runtimeId}",
+                            ControlKind.CheckBox,
+                            name,
+                            isChecked,
+                            enabled,
+                            visible,
+                            hwndInt,
+                            cls,
+                            [],
+                            false);
+
+                        var decision = _classifier.ClassifyControl(window, candidate);
+                        if (decision.Action == ControlAction.None)
+                            continue;
+
+                        if (uipiBlocked && !dryRun && decision.Action == ControlAction.Uncheck)
+                        {
+                            if (MarkUipiWarningIfNew(sessionKey))
+                                results.Add(CreateUipiBlockedEvent(window, normalizedName, decision));
+                            continue;
+                        }
+
+                        if (!MarkIfNew(sessionKey, dryRun))
+                        {
+                            if (!dryRun &&
+                                decision.Action == ControlAction.Uncheck &&
+                                IsTrackedUncheckedOffer(sessionKey) &&
+                                MarkRecheckWarningIfNew(sessionKey))
+                            {
+                                results.Add(CreateRecheckedWarningEvent(window, normalizedName, decision, sessionKey));
+                            }
+                            continue;
+                        }
+
+                        var applied = false;
+                        if (!dryRun && decision.Action == ControlAction.Uncheck)
+                        {
+                            toggle.Toggle();
+                            applied = toggle.Current.ToggleState == ToggleState.Off;
+                            if (applied)
+                            {
+                                TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                                    TrackedControlMode.Uia, window.Handle, hwndInt, 0, 0, runtimeId));
+                            }
+                        }
+
+                        results.Add(new ScanEvent(
+                            DateTimeOffset.Now,
+                            window.ProcessName,
+                            window.ProcessId,
+                            window.Title,
+                            normalizedName,
+                            decision.Action,
+                            applied,
+                            dryRun,
+                            decision.Reason,
+                            ControlKey: sessionKey));
+                    }
+                    else if (ct == ControlType.RadioButton)
+                    {
+                        if (hwndInt != 0)
+                            handledByUia.Add(hwndInt);
+
+                        var parentKey = "root";
+                        try
+                        {
+                            var parent = TreeWalker.ControlViewWalker.GetParent(el);
+                            if (parent is not null)
+                                parentKey = string.Join('.', parent.GetRuntimeId());
+                        }
+                        catch { }
+
+                        var selected = false;
+                        if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var spObj) && spObj is SelectionItemPattern sp)
+                            selected = sp.Current.IsSelected;
+
+                        if (!radioGroups.TryGetValue(parentKey, out var list))
+                        {
+                            list = [];
+                            radioGroups[parentKey] = list;
+                        }
+                        list.Add((el, name, selected));
+                    }
+                    else if (ct == ControlType.Button)
+                    {
+                        var candidate = new ControlCandidate(
+                            $"uia:btn:{runtimeId}",
+                            ControlKind.Button,
+                            name,
+                            false,
+                            enabled,
+                            visible,
+                            hwndInt,
+                            cls,
+                            [],
+                            false);
+
+                        var decision = _classifier.ClassifyControl(window, candidate);
+                        if (decision.Action != ControlAction.Warn)
+                            continue;
+
+                        var normalizedName = InstallerClassifier.NormalizeText(name);
+                        var sessionKey = $"{window.Handle}:{window.ProcessId}:uia:{runtimeId}:{normalizedName}";
+                        if (!MarkIfNew(sessionKey, dryRun))
+                            continue;
+
+                        results.Add(new ScanEvent(
+                            DateTimeOffset.Now,
+                            window.ProcessName,
+                            window.ProcessId,
+                            window.Title,
+                            normalizedName,
+                            decision.Action,
+                            false,
+                            dryRun,
+                            decision.Reason));
+                    }
+                }
+                catch (ElementNotAvailableException) { }
+                catch (InvalidOperationException) { }
+            }
+
+            foreach (var (_, group) in radioGroups)
+            {
+                // Re-arm warning latch for any tracked Custom radio that is currently selected.
+                foreach (var selectedRadio in group.Where(r => r.Checked))
+                {
+                    try
+                    {
+                        var selRid = string.Join('.', selectedRadio.El.GetRuntimeId());
+                        var selText = InstallerClassifier.NormalizeText(selectedRadio.Text);
+                        ClearRecheckWarning($"{window.Handle}:{window.ProcessId}:uia:{selRid}:{selText}");
+                    }
+                    catch { }
+                }
+
+                var checkedExpress = group.FirstOrDefault(r => r.Checked && _classifier.IsExpressRadioText(r.Text));
+                if (checkedExpress.El is null)
+                    continue;
+
+                var checkedExpressText = InstallerClassifier.NormalizeText(checkedExpress.Text);
+                var siblings = group.Select(r => r.Text).ToList();
+                foreach (var r in group)
+                {
+                    if (r.Checked)
+                        continue;
+
+                    try
+                    {
+                        var runtimeId = string.Join('.', r.El.GetRuntimeId());
+                        var hwndInt = r.El.Current.NativeWindowHandle;
+                        var candidate = new ControlCandidate(
+                            $"uia:rb:{runtimeId}",
+                            ControlKind.RadioButton,
+                            r.Text,
+                            false,
+                            r.El.Current.IsEnabled,
+                            !r.El.Current.IsOffscreen,
+                            hwndInt,
+                            r.El.Current.ClassName ?? string.Empty,
+                            siblings,
+                            true);
+
+                        var decision = _classifier.ClassifyControl(window, candidate);
+                        if (decision.Action != ControlAction.SelectCustomOption)
+                            continue;
+
+                        var normalizedText = InstallerClassifier.NormalizeText(r.Text);
+                        var sessionKey = $"{window.Handle}:{window.ProcessId}:uia:{runtimeId}:{normalizedText}";
+
+                        if (uipiBlocked && !dryRun)
+                        {
+                            if (MarkUipiWarningIfNew(sessionKey))
+                                results.Add(CreateUipiBlockedEvent(window, normalizedText, decision));
+                            continue;
+                        }
+
+                        if (!MarkIfNew(sessionKey, dryRun))
+                        {
+                            if (!dryRun &&
+                                IsTrackedUncheckedOffer(sessionKey) &&
+                                MarkRecheckWarningIfNew(sessionKey))
+                            {
+                                results.Add(CreateCustomRevertedWarningEvent(window, checkedExpressText, normalizedText, decision, sessionKey));
+                            }
+                            continue;
+                        }
+
+                        var applied = false;
+                        if (!dryRun && r.El.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var spObj) && spObj is SelectionItemPattern sp)
+                        {
+                            sp.Select();
+                            applied = sp.Current.IsSelected;
+                            if (applied)
+                            {
+                                TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                                    TrackedControlMode.UiaRadio, window.Handle, hwndInt, 0, 0, runtimeId));
+                            }
+                        }
+
+                        results.Add(new ScanEvent(
+                            DateTimeOffset.Now,
+                            window.ProcessName,
+                            window.ProcessId,
+                            window.Title,
+                            normalizedText,
+                            decision.Action,
+                            applied,
+                            dryRun,
+                            decision.Reason,
+                            ControlKey: sessionKey));
+                    }
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LastScanDiagnostic = $"uiaException={ex.GetType().Name}: {ex.Message}";
+            // UIA can throw COMException/ElementNotAvailableException if the installer closes mid-scan.
+        }
+
+        return handledByUia;
+    }
+
+    private void ScanCustomOwnerDrawnCheckBoxes(
+        WindowCandidate window,
+        bool dryRun,
+        bool uipiBlocked,
+        HashSet<nint> handledWin32Hwnds,
+        HashSet<nint> handledByUiaHwnds,
+        List<nint> customCheckBoxHwnds,
+        List<AdjacentLabelCandidate> labelCandidates,
+        List<ScanEvent> results)
+    {
+        foreach (var child in customCheckBoxHwnds)
+        {
+            if (handledWin32Hwnds.Contains(child) || handledByUiaHwnds.Contains(child))
+                continue;
+
+            if (!IsWindowVisible(child) || !IsWindowEnabled(child))
+                continue;
+
+            var text = GetWindowTextSafe(child);
+            if (string.IsNullOrWhiteSpace(text) && labelCandidates.Count > 0)
+                text = FindAdjacentLabelText(child, labelCandidates);
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            var cls = GetClassNameSafe(child);
+            var sig = $"ownerdraw:cb:{child}";
+
+            // First classify assuming checked=true so we never capture/touch safe checkboxes (EULA, shortcuts, etc.).
+            var probe = new ControlCandidate(
+                sig,
+                ControlKind.CheckBox,
+                text,
+                IsChecked: true,
+                IsEnabled: true,
+                IsVisible: true,
+                child,
+                cls,
+                [],
+                false);
+
+            var decision = _classifier.ClassifyControl(window, probe);
+            if (decision.Action == ControlAction.None)
+                continue;
+
+            var normalizedText = InstallerClassifier.NormalizeText(text);
+            var sessionKey = $"{window.Handle}:{window.ProcessId}:{sig}:{normalizedText}";
+
+            if (decision.Action == ControlAction.Warn)
+            {
+                if (!MarkIfNew(sessionKey, dryRun))
+                    continue;
+
+                results.Add(new ScanEvent(
+                    DateTimeOffset.Now,
+                    window.ProcessName,
+                    window.ProcessId,
+                    window.Title,
+                    normalizedText,
+                    decision.Action,
+                    false,
+                    dryRun,
+                    decision.Reason));
+                continue;
+            }
+
+            // Visually confirm whether the owner-drawn checkbox glyph is actually checked before clicking.
+            var visual = CustomCheckBoxInspector.CaptureAndAnalyze(child, window.Handle);
+            if (visual.State != VisualCheckState.Checked)
+            {
+                if (visual.State == VisualCheckState.Unchecked)
+                    ClearRecheckWarning(sessionKey);
+
+                // If UIPI blocked PrintWindow too (so visual is Unknown) on an elevated installer,
+                // still surface a single clear elevation warning for this matched offer checkbox.
+                if (uipiBlocked && !dryRun && visual.State == VisualCheckState.Unknown && MarkUipiWarningIfNew(sessionKey))
+                    results.Add(CreateUipiBlockedEvent(window, normalizedText, decision));
+                continue;
+            }
+
+            if (uipiBlocked && !dryRun)
+            {
+                if (MarkUipiWarningIfNew(sessionKey))
+                    results.Add(CreateUipiBlockedEvent(window, normalizedText, decision));
+                continue;
+            }
+
+            if (!MarkIfNew(sessionKey, dryRun))
+            {
+                if (!dryRun &&
+                    decision.Action == ControlAction.Uncheck &&
+                    IsTrackedUncheckedOffer(sessionKey) &&
+                    MarkRecheckWarningIfNew(sessionKey))
+                {
+                    results.Add(CreateRecheckedWarningEvent(window, normalizedText, decision, sessionKey));
+                }
+                continue;
+            }
+
+            var applied = false;
+            if (!dryRun)
+            {
+                applied = TryUncheckCustomOwnerDrawn(child, window.Handle, visual.ClickX, visual.ClickY);
+                if (applied && decision.Action == ControlAction.Uncheck)
+                {
+                    TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                        TrackedControlMode.OwnerDraw, window.Handle, child, visual.ClickX, visual.ClickY, null));
+                }
+            }
+
+            results.Add(new ScanEvent(
+                DateTimeOffset.Now,
+                window.ProcessName,
+                window.ProcessId,
+                window.Title,
+                normalizedText,
+                decision.Action,
+                applied,
+                dryRun,
+                $"{decision.Reason} [{cls} visual]",
+                ControlKey: sessionKey));
+        }
+    }
+
+    private static ScanEvent CreateUipiBlockedEvent(WindowCandidate window, string controlText, ClassificationResult decision) =>
+        new(
+            DateTimeOffset.Now,
+            window.ProcessName,
+            window.ProcessId,
+            window.Title,
+            controlText,
+            ControlAction.Warn,
+            Applied: false,
+            DryRun: false,
+            Reason: $"UIPI blocked: installer runs as Administrator — restart UncheckyNg as Administrator ({decision.Reason})",
+            RequiresElevation: true);
+
+    private static ScanEvent CreateRecheckedWarningEvent(
+        WindowCandidate window, string controlText, ClassificationResult decision, string sessionKey) =>
+        new(
+            DateTimeOffset.Now,
+            window.ProcessName,
+            window.ProcessId,
+            window.Title,
+            controlText,
+            ControlAction.WarnRechecked,
+            Applied: false,
+            DryRun: false,
+            Reason: $"Previously unchecked offer checkbox was re-checked ({decision.Reason})",
+            RequiresElevation: false,
+            ControlKey: sessionKey);
+
+    private static ScanEvent CreateCustomRevertedWarningEvent(
+        WindowCandidate window, string expressText, string customText, ClassificationResult decision, string sessionKey) =>
+        new(
+            DateTimeOffset.Now,
+            window.ProcessName,
+            window.ProcessId,
+            window.Title,
+            string.IsNullOrWhiteSpace(expressText) ? customText : expressText,
+            ControlAction.WarnCustomReverted,
+            Applied: false,
+            DryRun: false,
+            Reason: $"Switched back from '{customText}' to '{expressText}' ({decision.Reason})",
+            RequiresElevation: false,
+            ControlKey: sessionKey);
+
+    private bool MarkIfNew(string sessionKey, bool dryRun)
+    {
+        if (dryRun)
+            return true;
+
+        lock (_stateLock)
+            return _handledControls.Add(sessionKey);
+    }
+
+    private void TrackUncheckedOffer(string sessionKey, TrackedUncheckedControl target)
+    {
+        lock (_stateLock)
+        {
+            _uncheckedOfferControls[sessionKey] = target;
+            _warnedRecheckedControls.Remove(sessionKey);
+        }
+    }
+
+    private bool IsTrackedUncheckedOffer(string sessionKey)
+    {
+        lock (_stateLock)
+            return _uncheckedOfferControls.ContainsKey(sessionKey);
+    }
+
+    private bool MarkRecheckWarningIfNew(string sessionKey)
+    {
+        lock (_stateLock)
+            return _warnedRecheckedControls.Add(sessionKey);
+    }
+
+    private void ClearRecheckWarning(string sessionKey)
+    {
+        lock (_stateLock)
+            _warnedRecheckedControls.Remove(sessionKey);
+    }
+
+    private bool MarkUipiWarningIfNew(string sessionKey)
+    {
+        lock (_stateLock)
+            return _warnedUipiControls.Add(sessionKey);
+    }
+
+    private static bool TryUncheckUiaTracked(TrackedUncheckedControl target)
+    {
+        AutomationElement? el = null;
+        if (target.ControlHwnd != 0)
+        {
+            try { el = AutomationElement.FromHandle(target.ControlHwnd); } catch { }
+        }
+
+        if (el is null && target.WindowHwnd != 0 && !string.IsNullOrEmpty(target.UiaRuntimeId))
+        {
+            try
+            {
+                var root = AutomationElement.FromHandle(target.WindowHwnd);
+                if (root is not null)
+                {
+                    var cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox);
+                    foreach (AutomationElement candidate in root.FindAll(TreeScope.Descendants, cond))
+                    {
+                        try
+                        {
+                            if (string.Equals(string.Join('.', candidate.GetRuntimeId()), target.UiaRuntimeId, StringComparison.Ordinal))
+                            {
+                                el = candidate;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        if (el is null)
+            return false;
+
+        if (!el.TryGetCurrentPattern(TogglePattern.Pattern, out var patObj) || patObj is not TogglePattern toggle)
+            return false;
+
+        if (toggle.Current.ToggleState == ToggleState.Off)
+            return true;
+
+        toggle.Toggle();
+        return toggle.Current.ToggleState == ToggleState.Off;
+    }
+
+    private static bool TrySelectUiaRadioTracked(TrackedUncheckedControl target)
+    {
+        AutomationElement? el = null;
+        if (target.ControlHwnd != 0)
+        {
+            try { el = AutomationElement.FromHandle(target.ControlHwnd); } catch { }
+        }
+
+        if (el is null && target.WindowHwnd != 0 && !string.IsNullOrEmpty(target.UiaRuntimeId))
+        {
+            try
+            {
+                var root = AutomationElement.FromHandle(target.WindowHwnd);
+                if (root is not null)
+                {
+                    var cond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton);
+                    foreach (AutomationElement candidate in root.FindAll(TreeScope.Descendants, cond))
+                    {
+                        try
+                        {
+                            if (string.Equals(string.Join('.', candidate.GetRuntimeId()), target.UiaRuntimeId, StringComparison.Ordinal))
+                            {
+                                el = candidate;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        if (el is null)
+            return false;
+
+        if (!el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var spObj) || spObj is not SelectionItemPattern sp)
+            return false;
+
+        if (sp.Current.IsSelected)
+            return true;
+
+        sp.Select();
+        return sp.Current.IsSelected;
+    }
+
+    private static void PruneKeySet(HashSet<string> keys, HashSet<nint> currentHwnds)
+    {
+        keys.RemoveWhere(key =>
+        {
+            var sep = key.IndexOf(':');
+            if (sep <= 0 || !long.TryParse(key.AsSpan(0, sep), out var hVal))
+                return true;
+            return !currentHwnds.Contains((nint)hVal);
+        });
+    }
+
+    private static void PruneKeyDict<T>(Dictionary<string, T> dict, HashSet<nint> currentHwnds)
+    {
+        var toRemove = new List<string>();
+        foreach (var key in dict.Keys)
+        {
+            var sep = key.IndexOf(':');
+            if (sep <= 0 || !long.TryParse(key.AsSpan(0, sep), out var hVal) || !currentHwnds.Contains((nint)hVal))
+                toRemove.Add(key);
+        }
+        foreach (var k in toRemove)
+            dict.Remove(k);
+    }
+
+    private static bool TryUncheckWin32(nint hwnd)
+    {
+        // BM_CLICK triggers normal BN_CLICKED handlers in Inno/NSIS/MSI/Delphi installers.
+        SendMessageInt(hwnd, BM_CLICK, 0, 0);
+        if (SendMessageInt(hwnd, BM_GETCHECK, 0, 0) == BST_UNCHECKED)
+            return true;
+
+        // Fallback (also handles 3-state checkboxes landing on BST_INDETERMINATE):
+        SendMessageInt(hwnd, BM_SETCHECK, BST_UNCHECKED, 0);
+        var parent = GetParent(hwnd);
+        var id = GetDlgCtrlID(hwnd);
+        if (parent != 0)
+            SendMessageInt(parent, WM_COMMAND, (nint)((BN_CLICKED << 16) | (id & 0xFFFF)), hwnd);
+
+        return SendMessageInt(hwnd, BM_GETCHECK, 0, 0) == BST_UNCHECKED;
+    }
+
+    private static bool TrySelectWin32Radio(nint hwnd)
+    {
+        SendMessageInt(hwnd, BM_CLICK, 0, 0);
+        return SendMessageInt(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    }
+
+    private static bool TryUncheckCustomOwnerDrawn(nint controlHwnd, nint topLevelHwnd, int clickX, int clickY)
+    {
+        // Send WM_MOUSEMOVE + WM_LBUTTONDOWN + WM_LBUTTONUP directly to the control's checkbox rect.
+        // Works cleanly for Delphi TACLCheckBox (AIMP) and similar TCustomControl checkboxes without
+        // moving the mouse cursor, stealing focus, or injecting DLLs.
+        var lParam = (nint)(((clickY & 0xFFFF) << 16) | (clickX & 0xFFFF));
+        PostMessageW(controlHwnd, WM_MOUSEMOVE, 0, lParam);
+        PostMessageW(controlHwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+        Thread.Sleep(25);
+        PostMessageW(controlHwnd, WM_LBUTTONUP, 0, lParam);
+        Thread.Sleep(75);
+
+        var after = CustomCheckBoxInspector.CaptureAndAnalyze(controlHwnd, topLevelHwnd);
+        if (after.State == VisualCheckState.Unchecked)
+            return true;
+
+        // Only try BM_CLICK fallback if the box is still definitively checked.
+        if (after.State == VisualCheckState.Checked)
+        {
+            SendMessageInt(controlHwnd, BM_CLICK, 0, 0);
+            Thread.Sleep(75);
+            var afterFallback = CustomCheckBoxInspector.CaptureAndAnalyze(controlHwnd, topLevelHwnd);
+            return afterFallback.State == VisualCheckState.Unchecked;
+        }
+
+        return false;
+    }
+
+    private static bool IsNativeWin32ButtonClass(string cls) =>
+        string.Equals(cls, "Button", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains(".BUTTON.", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCustomCheckBoxClassName(string cls) =>
+        cls.Contains("CheckBox", StringComparison.OrdinalIgnoreCase) &&
+        !cls.Contains("CheckList", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCustomRadioButtonClassName(string cls) =>
+        cls.Contains("RadioButton", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLabelClassName(string cls) =>
+        string.Equals(cls, "Static", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(cls, "SysLink", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains(".STATIC.", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains("RichEdit", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains("Label", StringComparison.OrdinalIgnoreCase);
+
+    private readonly record struct AdjacentLabelCandidate(nint Handle, RECT Rect, string Text);
+
+    private static void TryCollectLabelCandidate(nint hwnd, string cls, List<AdjacentLabelCandidate> output)
+    {
+        if (!IsLabelClassName(cls))
+            return;
+
+        if (!GetWindowRect(hwnd, out var rc))
+            return;
+
+        var width = rc.Right - rc.Left;
+        var height = rc.Bottom - rc.Top;
+        // Skip tiny icons/separators and giant full-dialog container/banner frames.
+        if (width < 20 || height < 10 || height > 150)
+            return;
+
+        var text = GetWindowTextSafe(hwnd);
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        output.Add(new AdjacentLabelCandidate(hwnd, rc, text));
+    }
+
+    private static string FindAdjacentLabelText(nint controlHwnd, List<AdjacentLabelCandidate> labels)
+    {
+        if (!GetWindowRect(controlHwnd, out var cbRect))
+            return string.Empty;
+
+        var cbHeight = cbRect.Bottom - cbRect.Top;
+        var cbWidth = cbRect.Right - cbRect.Left;
+        if (cbWidth <= 0 || cbHeight <= 0)
+            return string.Empty;
+
+        var bestScore = int.MaxValue;
+        var bestText = string.Empty;
+
+        foreach (var lbl in labels)
+        {
+            if (lbl.Handle == controlHwnd)
+                continue;
+
+            var horizontalGap = lbl.Rect.Left - cbRect.Right;
+            // Label must sit immediately to the right of the checkbox (allow slight overlap up to 48px gap for high DPI).
+            if (horizontalGap < -8 || horizontalGap > 48)
+                continue;
+
+            var lblHeight = lbl.Rect.Bottom - lbl.Rect.Top;
+            var overlapTop = Math.Max(cbRect.Top, lbl.Rect.Top);
+            var overlapBottom = Math.Min(cbRect.Bottom, lbl.Rect.Bottom);
+            var verticalOverlap = overlapBottom - overlapTop;
+            if (verticalOverlap < Math.Min(cbHeight, lblHeight) * 0.35)
+                continue;
+
+            // Ensure top edges are reasonably aligned (handles single-line and multi-line labels aligned with checkbox).
+            var topDelta = Math.Abs(cbRect.Top - lbl.Rect.Top);
+            if (topDelta > Math.Max(cbHeight, 36))
+                continue;
+
+            var score = Math.Abs(horizontalGap) + (topDelta * 2);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestText = lbl.Text;
+            }
+        }
+
+        return bestText;
+    }
+
+    private static string TryGetProcessName(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            if (!string.IsNullOrWhiteSpace(proc.ProcessName))
+                return proc.ProcessName;
+        }
+        catch { }
+
+        return ProcessPrivilegeHelper.TryGetProcessImageName(pid);
+    }
+
+    private static List<nint> EnumerateTopLevelWindows()
+    {
+        var list = new List<nint>();
+        EnumWindows((hwnd, _) =>
+        {
+            list.Add(hwnd);
+            return true;
+        }, 0);
+        return list;
+    }
+
+    private static List<nint> EnumerateChildWindows(nint parent)
+    {
+        var list = new List<nint>();
+        EnumChildWindows(parent, (hwnd, _) =>
+        {
+            list.Add(hwnd);
+            return true;
+        }, 0);
+        return list;
+    }
+
+    private static string GetClassNameSafe(nint hwnd)
+    {
+        var sb = new StringBuilder(256);
+        var len = GetClassNameW(hwnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString(0, len) : string.Empty;
+    }
+
+    private static string GetWindowTextSafe(nint hwnd)
+    {
+        var len = (int)SendMessageInt(hwnd, WM_GETTEXTLENGTH, 0, 0);
+        if (len <= 0 || len > 4096)
+            return string.Empty;
+
+        var sb = new StringBuilder(len + 2);
+        SendMessageTimeoutW(hwnd, WM_GETTEXT, sb.Capacity, sb, SMTO_ABORTIFHUNG, 150, out _);
+        return sb.ToString();
+    }
+
+    private static nint SendMessageInt(nint hwnd, uint msg, nint wParam, nint lParam)
+    {
+        SendMessageTimeoutW(hwnd, msg, wParam, lParam, SMTO_ABORTIFHUNG, 150, out var result);
+        return result;
+    }
+
+    private static nint GetWindowLongPtrSafe(nint hwnd, int index) =>
+        IntPtr.Size == 8 ? GetWindowLongPtrW(hwnd, index) : GetWindowLongW(hwnd, index);
+
+    private const int GWL_STYLE = -16;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint WM_GETTEXT = 0x000D;
+    private const uint WM_GETTEXTLENGTH = 0x000E;
+    private const uint WM_COMMAND = 0x0111;
+    private const uint WM_MOUSEMOVE = 0x0200;
+    private const uint WM_LBUTTONDOWN = 0x0201;
+    private const uint WM_LBUTTONUP = 0x0202;
+    private const nint MK_LBUTTON = 0x0001;
+    private const uint BM_GETCHECK = 0x00F0;
+    private const uint BM_SETCHECK = 0x00F1;
+    private const uint BM_CLICK = 0x00F5;
+    private const int BN_CLICKED = 0;
+    private const int BST_UNCHECKED = 0;
+    private const int BST_CHECKED = 1;
+    private const uint BS_TYPEMASK = 0x000F;
+    private const uint BS_PUSHBUTTON = 0x0000;
+    private const uint BS_DEFPUSHBUTTON = 0x0001;
+    private const uint BS_CHECKBOX = 0x0002;
+    private const uint BS_AUTOCHECKBOX = 0x0003;
+    private const uint BS_RADIOBUTTON = 0x0004;
+    private const uint BS_3STATE = 0x0005;
+    private const uint BS_AUTO3STATE = 0x0006;
+    private const uint BS_AUTORADIOBUTTON = 0x0009;
+
+    private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(nint hWndParent, EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetParent(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessageTimeoutW(
+        nint hWnd, uint msg, nint wParam, nint lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessageTimeoutW(
+        nint hWnd, uint msg, nint wParam, StringBuilder lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLongW(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtrW(nint hWnd, int nIndex);
+}

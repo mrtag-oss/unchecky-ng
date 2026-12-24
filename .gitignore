@@ -1,0 +1,22 @@
+# Build outputs & local caches
+bin/
+obj/
+dist/
+release/
+
+# Local reverse-engineering workspace / third-party binaries
+unpacked/
+
+# IDE & editor files
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local runtime state
+rules.json
+settings.json
+activity.jsonl
+*.log
