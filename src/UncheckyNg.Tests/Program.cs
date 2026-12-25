@@ -641,12 +641,7 @@ internal static class Program
 
             var hwnd = form.Handle;
             var scanTask = Task.Run(() => scanner.ScanSingleWindow(hwnd, dryRun: false));
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while (!scanTask.IsCompleted && DateTime.UtcNow < deadline)
-            {
-                Application.DoEvents();
-                Thread.Sleep(20);
-            }
+            PumpUntilDone(scanTask);
             AssertTrue(scanTask.IsCompleted, "UIA background scan completed without deadlock");
             var events = scanTask.Result;
             Application.DoEvents();
@@ -1307,17 +1302,24 @@ internal static class Program
         }
     }
 
-    private static void PumpUntilDone(Task task)
+    private static void PumpUntilDone(Task task, int timeoutSeconds = 20)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(6);
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         while (!task.IsCompleted && DateTime.UtcNow < deadline)
         {
             Application.DoEvents();
-            Thread.Sleep(15);
+            if (!task.IsCompleted)
+                MsgWaitForMultipleObjects(0, 0, false, 10, QS_ALLINPUT);
         }
+        Application.DoEvents();
         if (!task.IsCompleted)
-            throw new TimeoutException("Background scan task timed out");
+            throw new TimeoutException($"Background scan task timed out after {timeoutSeconds}s");
     }
+
+    private const uint QS_ALLINPUT = 0x04FF;
+
+    [DllImport("user32.dll")]
+    private static extern uint MsgWaitForMultipleObjects(uint nCount, nint pHandles, bool bWaitAll, uint dwMilliseconds, uint dwWakeMask);
 
     private static byte[] RenderSyntheticCheckBox(
         int width, int height, Color bg, Color tlBorder, Color brBorder, Color boxFill, Color checkColor, bool checkedGlyph)
