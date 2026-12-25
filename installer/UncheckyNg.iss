@@ -4,7 +4,7 @@
 ; for all 32 UncheckyNg app languages), and clean uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 
 #define MyAppName "UncheckyNg"
@@ -33,7 +33,7 @@ OutputBaseFilename=UncheckyNg_Setup
 SetupIconFile=..\src\UncheckyNg.App\Assets\uncheckyng.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-Compression=zip
+Compression=none
 SolidCompression=no
 WizardStyle=modern
 CloseApplications=yes

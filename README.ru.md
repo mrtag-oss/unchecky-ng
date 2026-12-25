@@ -84,11 +84,11 @@ UncheckyNg.exe --export-rules
 
 ---
 
-## Политика цифровой подписи кода
+## Цифровая подпись и безопасность
 
-Бесплатная цифровая подпись кода предоставляется [SignPath.io](https://signpath.io), сертификат выдан [SignPath Foundation](https://signpath.org).
+Текущие официальные релизы распространяются **без цифровой подписи Authenticode** и сопровождаются контрольными суммами `SHA256SUMS.txt`, собранными из открытых исходников через [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
-Подробная политика подписи, конфиденциальности и ролей команды — в [CODE_SIGNING.md](CODE_SIGNING.md), политика безопасности — в [SECURITY.md](SECURITY.md).
+Подробная политика сборки, конфиденциальности (0 телеметрии) и планируемой подписи кода — в [CODE_SIGNING.md](CODE_SIGNING.md), политика безопасности — в [SECURITY.md](SECURITY.md).
 
 ## Лицензия
 

@@ -84,11 +84,11 @@ UncheckyNg.exe --export-rules
 
 ---
 
-## Code Signing Policy
+## Code Signing & Security
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Official releases are currently **unsigned** (no Authenticode certificate yet) and include `SHA256SUMS.txt` checksums built transparently from public source via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
-See [CODE_SIGNING.md](CODE_SIGNING.md) for the full code signing policy, build provenance, privacy policy, and team roles, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+See [CODE_SIGNING.md](CODE_SIGNING.md) for the build provenance policy, privacy policy (zero telemetry), and planned Authenticode signing process, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## License
 

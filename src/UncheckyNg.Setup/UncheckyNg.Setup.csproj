@@ -11,7 +11,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>..\UncheckyNg.App\Assets\uncheckyng.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>UncheckyNg Setup</Product>
     <Description>Installer and Uninstaller for UncheckyNg</Description>
   </PropertyGroup>

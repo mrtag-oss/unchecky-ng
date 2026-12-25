@@ -1,6 +1,10 @@
-# Code Signing Policy
+# Code Signing & Build Provenance Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+## Current Signing Status
+
+Official UncheckyNg release binaries are currently distributed **unsigned** (without an Authenticode code signing certificate). Every release includes a `SHA256SUMS.txt` checksum file and is built from the public MIT-licensed source code in `https://github.com/mrtag-oss/unchecky-ng`.
+
+When UncheckyNg qualifies for free OSS code signing (such as SignPath Foundation) or obtains an open-source Authenticode certificate, official releases will be signed directly from GitHub Actions using the existing signing workflow in `.github/workflows/release.yml`.
 
 ## Privacy Policy
 
@@ -8,9 +12,8 @@ UncheckyNg does not collect, store remotely, or transfer any personal data, tele
 
 ## Build Provenance & Signing Process
 
-- All signed release binaries (`UncheckyNg.exe`, `UncheckyNg.dll`, `UncheckyNg.Core.dll`, and the Inno Setup installer `UncheckyNg_Setup.exe`) are built exclusively from source code in `https://github.com/mrtag-oss/unchecky-ng` on GitHub-hosted `windows-latest` runners via GitHub Actions.
-- Unsigned build artifacts are uploaded directly from the GitHub Actions job and submitted to SignPath via `signpath/github-action-submit-signing-request`.
-- Release signing requires manual approval by a designated project Approver in the SignPath console before the signed release is published to GitHub Releases.
+- All official release binaries (`UncheckyNg.exe`, `UncheckyNg.dll`, `UncheckyNg.Core.dll`, and the Inno Setup 6 installer `UncheckyNg_Setup.exe`) are built from source code in `https://github.com/mrtag-oss/unchecky-ng` via `.github/workflows/release.yml` on GitHub-hosted `windows-latest` runners.
+- Once Authenticode signing is configured, unsigned build artifacts will be submitted directly from the GitHub Actions job for signing with manual approval by a designated project Approver before publication to GitHub Releases.
 
 ## Project Team Roles
 
@@ -20,4 +23,4 @@ UncheckyNg does not collect, store remotely, or transfer any personal data, tele
 
 ## Reporting Security Issues
 
-If you discover a security vulnerability or suspect an improperly signed binary, please follow the reporting instructions in [SECURITY.md](SECURITY.md).
+If you discover a security vulnerability or suspect a tampered or improperly built binary, please follow the reporting instructions in [SECURITY.md](SECURITY.md).
