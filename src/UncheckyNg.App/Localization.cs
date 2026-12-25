@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Text.Json;
 using UncheckyNg.Core;
 
 namespace UncheckyNg.App;
@@ -109,21 +112,41 @@ public sealed record UiStrings(
     string BuiltInBlock360Name
 )
 {
-    public static UiStrings For(string lang) =>
-        string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase) ? English : Russian;
+    private const string ResourcePrefix = "UncheckyNg.App.Locales.";
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    private static readonly ConcurrentDictionary<string, UiStrings> Cache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Lazy<HashSet<string>> AllBuiltInYandexNames = new(() => CollectBuiltInNames(s => s.BuiltInBlockYandexName));
+    private static readonly Lazy<HashSet<string>> AllBuiltInMaxNames = new(() => CollectBuiltInNames(s => s.BuiltInBlockMaxName));
+    private static readonly Lazy<HashSet<string>> AllBuiltIn360Names = new(() => CollectBuiltInNames(s => s.BuiltInBlock360Name));
+
+    public static UiStrings English => For("en");
+    public static UiStrings Russian => For("ru");
+
+    public static UiStrings For(string? lang)
+    {
+        var code = LanguageCatalog.Normalize(lang);
+        return Cache.GetOrAdd(code, LoadLocale);
+    }
 
     public string FormatBlockedRuleName(BlockedAppRule rule)
     {
         if (string.Equals(rule.Id, "yandex-browser", StringComparison.OrdinalIgnoreCase) &&
-            IsDefaultYandexName(rule.Name))
+            IsDefaultBuiltInName(rule.Name, AllBuiltInYandexNames.Value))
             return BuiltInBlockYandexName;
 
         if (string.Equals(rule.Id, "max-messenger", StringComparison.OrdinalIgnoreCase) &&
-            IsDefaultMaxName(rule.Name))
+            IsDefaultBuiltInName(rule.Name, AllBuiltInMaxNames.Value))
             return BuiltInBlockMaxName;
 
         if (string.Equals(rule.Id, "360-total-security", StringComparison.OrdinalIgnoreCase) &&
-            IsDefault360Name(rule.Name))
+            IsDefaultBuiltInName(rule.Name, AllBuiltIn360Names.Value))
             return BuiltInBlock360Name;
 
         return rule.Name;
@@ -135,144 +158,166 @@ public sealed record UiStrings(
             return ev.ControlText;
 
         var text = ev.ControlText;
-        text = ReplaceBuiltInRulePrefix(text, Russian.BuiltInBlockYandexName, English.BuiltInBlockYandexName, BuiltInBlockYandexName);
-        text = ReplaceBuiltInRulePrefix(text, Russian.BuiltInBlockMaxName, English.BuiltInBlockMaxName, BuiltInBlockMaxName);
-        text = ReplaceBuiltInRulePrefix(text, Russian.BuiltInBlock360Name, English.BuiltInBlock360Name, BuiltInBlock360Name);
+        text = ReplaceBuiltInRulePrefix(text, AllBuiltInYandexNames.Value, BuiltInBlockYandexName);
+        text = ReplaceBuiltInRulePrefix(text, AllBuiltInMaxNames.Value, BuiltInBlockMaxName);
+        text = ReplaceBuiltInRulePrefix(text, AllBuiltIn360Names.Value, BuiltInBlock360Name);
         return text;
     }
 
-    private static string ReplaceBuiltInRulePrefix(string text, string ruName, string enName, string targetName)
+    private static HashSet<string> CollectBuiltInNames(Func<UiStrings, string> selector)
     {
-        if (text.StartsWith(ruName, StringComparison.OrdinalIgnoreCase))
-            return targetName + text[ruName.Length..];
-        if (text.StartsWith(enName, StringComparison.OrdinalIgnoreCase))
-            return targetName + text[enName.Length..];
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var info in LanguageCatalog.Supported)
+        {
+            var value = selector(For(info.Code));
+            if (!string.IsNullOrWhiteSpace(value))
+                set.Add(value);
+        }
+        return set;
+    }
+
+    private static bool IsDefaultBuiltInName(string? name, HashSet<string> knownNames) =>
+        string.IsNullOrWhiteSpace(name) || knownNames.Contains(name);
+
+    private static string ReplaceBuiltInRulePrefix(string text, HashSet<string> knownNames, string targetName)
+    {
+        foreach (var candidate in knownNames)
+        {
+            if (text.StartsWith(candidate, StringComparison.OrdinalIgnoreCase))
+                return targetName + text[candidate.Length..];
+        }
         return text;
     }
 
-    private static bool IsDefaultYandexName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ||
-        string.Equals(name, Russian.BuiltInBlockYandexName, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, English.BuiltInBlockYandexName, StringComparison.OrdinalIgnoreCase);
+    private static UiStrings LoadLocale(string normalizedCode)
+    {
+        var baseFallback = string.Equals(normalizedCode, "en", StringComparison.OrdinalIgnoreCase)
+            ? EmbeddedEnglishFallback
+            : For("en");
 
-    private static bool IsDefaultMaxName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ||
-        string.Equals(name, Russian.BuiltInBlockMaxName, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, English.BuiltInBlockMaxName, StringComparison.OrdinalIgnoreCase);
+        var asm = typeof(UiStrings).Assembly;
+        var resourceName = $"{ResourcePrefix}{normalizedCode}.json";
+        using var stream = asm.GetManifestResourceStream(resourceName);
+        if (stream is null)
+            return baseFallback;
 
-    private static bool IsDefault360Name(string? name) =>
-        string.IsNullOrWhiteSpace(name) ||
-        string.Equals(name, Russian.BuiltInBlock360Name, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(name, English.BuiltInBlock360Name, StringComparison.OrdinalIgnoreCase);
+        var map = JsonSerializer.Deserialize<Dictionary<string, string>>(stream, JsonOptions);
+        if (map is null || map.Count == 0)
+            return baseFallback;
 
-    public static readonly UiStrings Russian = new(
-        AppTitle: "UncheckyNg — защита установщиков",
-        TabOverview: "Обзор и журнал",
-        TabBlocks: "Блокировки",
-        TabHosts: "Блокировка hosts",
-        TabRules: "Правила",
-        TabSettings: "Настройки",
-        StatusActive: "Защита активна (Win32 + UIA + Owner-Draw, без DLL-инъекций)",
-        StatusActiveAdmin: "Защита активна (Администратор • Win32 + UIA + Owner-Draw)",
-        StatusLimitedNoAdmin: "Без прав администратора: установщики с UAC (AIMP, Inno, MSI) заблокированы UIPI — нажмите «От администратора»",
-        StatusPaused: "Защита на паузе",
-        StatusDryRun: "Активен тестовый режим (dry-run — без нажатий)",
-        BtnPause: "Пауза",
-        BtnResume: "Возобновить",
-        BtnScanNow: "Сканировать сейчас",
-        BtnClearLog: "Очистить журнал",
-        BtnRestartAdmin: "От администратора",
-        ColTime: "Время",
-        ColProcess: "Процесс",
-        ColAction: "Действие",
-        ColControl: "Элемент",
-        ColResult: "Статус",
-        HostsDescription: "Опциональная блокировка известных рекламных/бандл-CDN в файле hosts между маркерами # unchecky_ng_begin и # unchecky_ng_end. Перед первой записью создаётся резервная копия hosts.unchecky_ng.bak.",
-        HostsStatusFormat: "Файл: {0}\r\nБлок UncheckyNg: {1}\r\nДоменов в блоке: {2} / {3}\r\nДоступ на запись: {4}{5}",
-        HostsStateUpToDate: "Активен (актуален)",
-        HostsStateOutdated: "Активен (устарел)",
-        HostsStateNotInstalled: "Не установлен",
-        HostsWriteYes: "Да",
-        HostsWriteNoAdmin: "Нет (нужны права администратора)",
-        HostsErrorPrefix: "Ошибка: ",
-        HostsApply: "Применить блок",
-        HostsRemove: "Удалить блок",
-        HostsRefresh: "Обновить статус",
-        HostsPreview: "Предпросмотр",
-        HostsAdminNeeded: "Для изменения файла hosts запустите UncheckyNg от имени администратора.",
-        HostsWriteBlockedAdmin: "Не удалось записать файл hosts даже с правами администратора (возможна блокировка Windows Defender / антивирусом или службой оригинального Unchecky).\r\n\r\nПодробности: ",
-        HostsUpdated: "Блок правил в файле hosts успешно обновлён.",
-        HostsRemoved: "Блок UncheckyNg удалён из файла hosts.",
-        RulesHint: "Правила хранятся в JSON и могут редактироваться вручную. Можно в любой момент сбросить правила к встроенным.",
-        RulesOpenFile: "Открыть rules.json",
-        RulesReload: "Перезагрузить правила",
-        RulesExportDefault: "Сбросить к default",
-        RulesReloaded: "Правила перезагружены.",
-        ChkDryRun: "Тестовый режим (dry-run: только логировать, не снимать галочки)",
-        ChkNotifications: "Показывать уведомления в трее",
-        ChkWarnOnRecheck: "Предупреждать, если снятая галочка или выборочная установка изменены обратно",
-        ChkStartMinimized: "Сворачивать в трей при запуске",
-        ChkStartWithWindows: "Запускать вместе с Windows (автозапуск в трее)",
-        LblInterval: "Интервал сканирования (мс):",
-        LblLanguage: "Язык интерфейса:",
-        LblExclusions: "Исключённые процессы (по одному имени на строку, без .exe):",
-        BtnSaveSettings: "Сохранить настройки",
-        SettingsSaved: "Настройки сохранены.",
-        TrayOpen: "Открыть UncheckyNg",
-        TrayRestartAdmin: "Перезапустить от имени администратора",
-        TrayExit: "Выход",
-        BalloonTitle: "UncheckyNg",
-        BalloonUnchecked: "Снято нежелательное предложение: ",
-        BalloonCustom: "Выбрана выборочная установка: ",
-        BalloonWarn: "Обнаружено подозрительное предложение: ",
-        BalloonRechecked: "Внимание! Снятая галочка снова отмечена: ",
-        BalloonCustomReverted: "Внимание! Снова выбрана обычная/быстрая установка: ",
-        BalloonNeedAdmin: "Установщик запущен от администратора (нажмите, чтобы перезапустить UncheckyNg от админа): ",
-        BalloonBlocked: "Заблокирован запуск: ",
-        RecheckWarnTitle: "UncheckyNg — Предупреждение",
-        RecheckWarnHeader: "Снятая галочка снова отмечена!",
-        RecheckWarnBodyFormat: "В установщике «{0}» снова включена галочка нежелательного предложения, которую UncheckyNg ранее снял:\r\n\r\n«{1}»\r\n\r\nЕсли вы отметили её случайно (или установщик вернул её сам), нажмите «Снять галочку обратно».",
-        RecheckBtnUncheck: "Снять галочку обратно",
-        RecheckBtnKeep: "Оставить отмеченной",
-        CustomRevertWarnHeader: "Снова выбрана обычная/быстрая установка!",
-        CustomRevertWarnBodyFormat: "В установщике «{0}» снова выбрана обычная/быстрая установка («{1}») вместо выборочной, которую ранее выбрал UncheckyNg.\r\n\r\nВ этом режиме установщик может скрыто установить нежелательные программы. Нажмите «Вернуть выборочную», чтобы переключить обратно.",
-        CustomRevertBtnRestore: "Вернуть выборочную",
-        CustomRevertBtnKeep: "Оставить как есть",
-        ResultApplied: "Выполнено",
-        ResultDryRun: "Dry-run",
-        ResultWarnOnly: "Предупреждение",
-        ResultNeedAdmin: "Нужен админ",
-        ResultSkipped: "Не изменено",
-        AlreadyRunning: "UncheckyNg уже запущен (проверьте значок в трее).",
-        ActionUncheck: "Снять галочку",
-        ActionCustom: "Выборочная установка",
-        ActionWarn: "Внимание",
-        ActionWarnRechecked: "Повторно отмечено",
-        ActionWarnCustomReverted: "Возврат к обычной",
-        ActionBlock: "Блокировка запуска",
-        StatHandledPrefix: "Событий в журнале: ",
-        ScanNoMatches: "Нежелательных предложений или заблокированных процессов не найдено.",
-        ScanDoneFormat: "Сканирование завершено. Найдено событий: {0}",
-        BlocksDescription: "Блокировка выбранных установщиков (.exe / .msi) и их установленных файлов средствами UncheckyNg (поддерживаются маски * и распознавание по PE-метаданным/подписи даже при переименовании .exe). Снимите галочку, чтобы временно разрешить запуск.",
-        BlocksColName: "Правило",
-        BlocksColProcesses: "Процессы (.exe / маски)",
-        BlocksColPaths: "Пути / MSI / PE-подпись",
-        BlocksAddFile: "Добавить файл (.exe / .msi)…",
-        BlocksAddFileTitle: "Выберите файл для блокировки",
-        BlocksFileDialogFilter: "Установщики и программы (*.exe;*.msi)|*.exe;*.msi|Все файлы (*.*)|*.*",
-        BlocksRemoveRule: "Удалить правило",
-        BlocksCleanSystem: "Убрать системные блокировки",
-        BlocksRefreshSystem: "Проверить системные",
-        BlocksSysCleanNone: "Системные блокировки Windows для Yandex / MAX не обнаружены (чисто).",
-        BlocksSysFoundHeader: "Найдены системные блокировки Windows ({0}):",
-        BlocksSysDoneFormat: "Удалено системных блокировок: {0}. Отказано в доступе (нужен админ): {1}.",
-        BlocksSysAdminNeeded: "Для удаления системных политик Windows (Policies\\DisallowRun, AppLocker, LocalMachine\\Disallowed) нужны права администратора. Нажмите «От администратора» и повторите.",
-        BuiltInBlockYandexName: "Yandex (Yandex.exe и браузер)",
-        BuiltInBlockMaxName: "MAX (MAX.msi и приложение)",
-        BuiltInBlock360Name: "360 Total Security (360TS_Setup_Mini.exe и установщики 360)"
-    );
+        var lookup = new Dictionary<string, string>(map, StringComparer.OrdinalIgnoreCase);
+        string Get(string key, string fallback) =>
+            lookup.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
 
-    public static readonly UiStrings English = new(
+        return new UiStrings(
+            AppTitle: Get(nameof(AppTitle), baseFallback.AppTitle),
+            TabOverview: Get(nameof(TabOverview), baseFallback.TabOverview),
+            TabBlocks: Get(nameof(TabBlocks), baseFallback.TabBlocks),
+            TabHosts: Get(nameof(TabHosts), baseFallback.TabHosts),
+            TabRules: Get(nameof(TabRules), baseFallback.TabRules),
+            TabSettings: Get(nameof(TabSettings), baseFallback.TabSettings),
+            StatusActive: Get(nameof(StatusActive), baseFallback.StatusActive),
+            StatusActiveAdmin: Get(nameof(StatusActiveAdmin), baseFallback.StatusActiveAdmin),
+            StatusLimitedNoAdmin: Get(nameof(StatusLimitedNoAdmin), baseFallback.StatusLimitedNoAdmin),
+            StatusPaused: Get(nameof(StatusPaused), baseFallback.StatusPaused),
+            StatusDryRun: Get(nameof(StatusDryRun), baseFallback.StatusDryRun),
+            BtnPause: Get(nameof(BtnPause), baseFallback.BtnPause),
+            BtnResume: Get(nameof(BtnResume), baseFallback.BtnResume),
+            BtnScanNow: Get(nameof(BtnScanNow), baseFallback.BtnScanNow),
+            BtnClearLog: Get(nameof(BtnClearLog), baseFallback.BtnClearLog),
+            BtnRestartAdmin: Get(nameof(BtnRestartAdmin), baseFallback.BtnRestartAdmin),
+            ColTime: Get(nameof(ColTime), baseFallback.ColTime),
+            ColProcess: Get(nameof(ColProcess), baseFallback.ColProcess),
+            ColAction: Get(nameof(ColAction), baseFallback.ColAction),
+            ColControl: Get(nameof(ColControl), baseFallback.ColControl),
+            ColResult: Get(nameof(ColResult), baseFallback.ColResult),
+            HostsDescription: Get(nameof(HostsDescription), baseFallback.HostsDescription),
+            HostsStatusFormat: Get(nameof(HostsStatusFormat), baseFallback.HostsStatusFormat),
+            HostsStateUpToDate: Get(nameof(HostsStateUpToDate), baseFallback.HostsStateUpToDate),
+            HostsStateOutdated: Get(nameof(HostsStateOutdated), baseFallback.HostsStateOutdated),
+            HostsStateNotInstalled: Get(nameof(HostsStateNotInstalled), baseFallback.HostsStateNotInstalled),
+            HostsWriteYes: Get(nameof(HostsWriteYes), baseFallback.HostsWriteYes),
+            HostsWriteNoAdmin: Get(nameof(HostsWriteNoAdmin), baseFallback.HostsWriteNoAdmin),
+            HostsErrorPrefix: Get(nameof(HostsErrorPrefix), baseFallback.HostsErrorPrefix),
+            HostsApply: Get(nameof(HostsApply), baseFallback.HostsApply),
+            HostsRemove: Get(nameof(HostsRemove), baseFallback.HostsRemove),
+            HostsRefresh: Get(nameof(HostsRefresh), baseFallback.HostsRefresh),
+            HostsPreview: Get(nameof(HostsPreview), baseFallback.HostsPreview),
+            HostsAdminNeeded: Get(nameof(HostsAdminNeeded), baseFallback.HostsAdminNeeded),
+            HostsWriteBlockedAdmin: Get(nameof(HostsWriteBlockedAdmin), baseFallback.HostsWriteBlockedAdmin),
+            HostsUpdated: Get(nameof(HostsUpdated), baseFallback.HostsUpdated),
+            HostsRemoved: Get(nameof(HostsRemoved), baseFallback.HostsRemoved),
+            RulesHint: Get(nameof(RulesHint), baseFallback.RulesHint),
+            RulesOpenFile: Get(nameof(RulesOpenFile), baseFallback.RulesOpenFile),
+            RulesReload: Get(nameof(RulesReload), baseFallback.RulesReload),
+            RulesExportDefault: Get(nameof(RulesExportDefault), baseFallback.RulesExportDefault),
+            RulesReloaded: Get(nameof(RulesReloaded), baseFallback.RulesReloaded),
+            ChkDryRun: Get(nameof(ChkDryRun), baseFallback.ChkDryRun),
+            ChkNotifications: Get(nameof(ChkNotifications), baseFallback.ChkNotifications),
+            ChkWarnOnRecheck: Get(nameof(ChkWarnOnRecheck), baseFallback.ChkWarnOnRecheck),
+            ChkStartMinimized: Get(nameof(ChkStartMinimized), baseFallback.ChkStartMinimized),
+            ChkStartWithWindows: Get(nameof(ChkStartWithWindows), baseFallback.ChkStartWithWindows),
+            LblInterval: Get(nameof(LblInterval), baseFallback.LblInterval),
+            LblLanguage: Get(nameof(LblLanguage), baseFallback.LblLanguage),
+            LblExclusions: Get(nameof(LblExclusions), baseFallback.LblExclusions),
+            BtnSaveSettings: Get(nameof(BtnSaveSettings), baseFallback.BtnSaveSettings),
+            SettingsSaved: Get(nameof(SettingsSaved), baseFallback.SettingsSaved),
+            TrayOpen: Get(nameof(TrayOpen), baseFallback.TrayOpen),
+            TrayRestartAdmin: Get(nameof(TrayRestartAdmin), baseFallback.TrayRestartAdmin),
+            TrayExit: Get(nameof(TrayExit), baseFallback.TrayExit),
+            BalloonTitle: Get(nameof(BalloonTitle), baseFallback.BalloonTitle),
+            BalloonUnchecked: Get(nameof(BalloonUnchecked), baseFallback.BalloonUnchecked),
+            BalloonCustom: Get(nameof(BalloonCustom), baseFallback.BalloonCustom),
+            BalloonWarn: Get(nameof(BalloonWarn), baseFallback.BalloonWarn),
+            BalloonRechecked: Get(nameof(BalloonRechecked), baseFallback.BalloonRechecked),
+            BalloonCustomReverted: Get(nameof(BalloonCustomReverted), baseFallback.BalloonCustomReverted),
+            BalloonNeedAdmin: Get(nameof(BalloonNeedAdmin), baseFallback.BalloonNeedAdmin),
+            BalloonBlocked: Get(nameof(BalloonBlocked), baseFallback.BalloonBlocked),
+            RecheckWarnTitle: Get(nameof(RecheckWarnTitle), baseFallback.RecheckWarnTitle),
+            RecheckWarnHeader: Get(nameof(RecheckWarnHeader), baseFallback.RecheckWarnHeader),
+            RecheckWarnBodyFormat: Get(nameof(RecheckWarnBodyFormat), baseFallback.RecheckWarnBodyFormat),
+            RecheckBtnUncheck: Get(nameof(RecheckBtnUncheck), baseFallback.RecheckBtnUncheck),
+            RecheckBtnKeep: Get(nameof(RecheckBtnKeep), baseFallback.RecheckBtnKeep),
+            CustomRevertWarnHeader: Get(nameof(CustomRevertWarnHeader), baseFallback.CustomRevertWarnHeader),
+            CustomRevertWarnBodyFormat: Get(nameof(CustomRevertWarnBodyFormat), baseFallback.CustomRevertWarnBodyFormat),
+            CustomRevertBtnRestore: Get(nameof(CustomRevertBtnRestore), baseFallback.CustomRevertBtnRestore),
+            CustomRevertBtnKeep: Get(nameof(CustomRevertBtnKeep), baseFallback.CustomRevertBtnKeep),
+            ResultApplied: Get(nameof(ResultApplied), baseFallback.ResultApplied),
+            ResultDryRun: Get(nameof(ResultDryRun), baseFallback.ResultDryRun),
+            ResultWarnOnly: Get(nameof(ResultWarnOnly), baseFallback.ResultWarnOnly),
+            ResultNeedAdmin: Get(nameof(ResultNeedAdmin), baseFallback.ResultNeedAdmin),
+            ResultSkipped: Get(nameof(ResultSkipped), baseFallback.ResultSkipped),
+            AlreadyRunning: Get(nameof(AlreadyRunning), baseFallback.AlreadyRunning),
+            ActionUncheck: Get(nameof(ActionUncheck), baseFallback.ActionUncheck),
+            ActionCustom: Get(nameof(ActionCustom), baseFallback.ActionCustom),
+            ActionWarn: Get(nameof(ActionWarn), baseFallback.ActionWarn),
+            ActionWarnRechecked: Get(nameof(ActionWarnRechecked), baseFallback.ActionWarnRechecked),
+            ActionWarnCustomReverted: Get(nameof(ActionWarnCustomReverted), baseFallback.ActionWarnCustomReverted),
+            ActionBlock: Get(nameof(ActionBlock), baseFallback.ActionBlock),
+            StatHandledPrefix: Get(nameof(StatHandledPrefix), baseFallback.StatHandledPrefix),
+            ScanNoMatches: Get(nameof(ScanNoMatches), baseFallback.ScanNoMatches),
+            ScanDoneFormat: Get(nameof(ScanDoneFormat), baseFallback.ScanDoneFormat),
+            BlocksDescription: Get(nameof(BlocksDescription), baseFallback.BlocksDescription),
+            BlocksColName: Get(nameof(BlocksColName), baseFallback.BlocksColName),
+            BlocksColProcesses: Get(nameof(BlocksColProcesses), baseFallback.BlocksColProcesses),
+            BlocksColPaths: Get(nameof(BlocksColPaths), baseFallback.BlocksColPaths),
+            BlocksAddFile: Get(nameof(BlocksAddFile), baseFallback.BlocksAddFile),
+            BlocksAddFileTitle: Get(nameof(BlocksAddFileTitle), baseFallback.BlocksAddFileTitle),
+            BlocksFileDialogFilter: Get(nameof(BlocksFileDialogFilter), baseFallback.BlocksFileDialogFilter),
+            BlocksRemoveRule: Get(nameof(BlocksRemoveRule), baseFallback.BlocksRemoveRule),
+            BlocksCleanSystem: Get(nameof(BlocksCleanSystem), baseFallback.BlocksCleanSystem),
+            BlocksRefreshSystem: Get(nameof(BlocksRefreshSystem), baseFallback.BlocksRefreshSystem),
+            BlocksSysCleanNone: Get(nameof(BlocksSysCleanNone), baseFallback.BlocksSysCleanNone),
+            BlocksSysFoundHeader: Get(nameof(BlocksSysFoundHeader), baseFallback.BlocksSysFoundHeader),
+            BlocksSysDoneFormat: Get(nameof(BlocksSysDoneFormat), baseFallback.BlocksSysDoneFormat),
+            BlocksSysAdminNeeded: Get(nameof(BlocksSysAdminNeeded), baseFallback.BlocksSysAdminNeeded),
+            BuiltInBlockYandexName: Get(nameof(BuiltInBlockYandexName), baseFallback.BuiltInBlockYandexName),
+            BuiltInBlockMaxName: Get(nameof(BuiltInBlockMaxName), baseFallback.BuiltInBlockMaxName),
+            BuiltInBlock360Name: Get(nameof(BuiltInBlock360Name), baseFallback.BuiltInBlock360Name)
+        );
+    }
+
+    private static readonly UiStrings EmbeddedEnglishFallback = new(
         AppTitle: "UncheckyNg — Installer Guard",
         TabOverview: "Overview & Log",
         TabBlocks: "App Blocks",

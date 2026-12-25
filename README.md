@@ -22,8 +22,8 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - Registers a UTF-16 Task Scheduler XML logon task (`HighestAvailable`, runs on AC and battery power, no 72-hour execution timeout, Explorer startup delay + `ChangeWindowMessageFilterEx` for `TaskbarCreated` tray reliability).
 - **Optional `hosts` Adware CDN Blocking**:
   - Manages a bounded `# unchecky_ng_begin` ... `# unchecky_ng_end` section (37 known bundle/adware CDN domains) with automatic `hosts.unchecky_ng.bak` backup and safe in-place writes.
-- **Full RU / EN Localization**:
-  - Instant live language switching across the main app, warning popups, activity log, installer, and uninstaller.
+- **Full 32-Language Localization (All Original Unchecky Languages)**:
+  - Embedded native translations for all **32** languages from the original Unchecky (`English`, `Russian`, `Ukrainian`, `German`, `French`, `Spanish`, `Italian`, `Portuguese (Brazil/Portugal)`, `Polish`, `Dutch`, `Czech`, `Danish`, `Swedish`, `Norwegian`, `Finnish`, `Hungarian`, `Romanian`, `Croatian`, `Catalan`, `Bulgarian`, `Estonian`, `Lithuanian`, `Greek`, `Turkish`, `Hebrew` with RTL layout, `Indonesian`, `Vietnamese`, `Japanese`, `Korean`, `Chinese Simplified & Traditional`) with automatic Windows locale detection, instant live switching, multilingual installer rules, and 23 localized Inno Setup installer languages.
 - **Standard Native Installer & Uninstaller (Inno Setup 6) with Automatic `.NET 10 Runtime` Download**:
   - `UncheckyNg_Setup.exe` is built as a standard native Win32 **Inno Setup 6** installer (works on clean Windows 10/11 machines without `.NET 10` pre-installed, automatically checks for **Microsoft .NET 10 Desktop Runtime (x64)** and downloads/installs it from Microsoft's official endpoint, supports GUI install/upgrade, `/VERYSILENT` mode, and clean Windows uninstall).
 
@@ -40,8 +40,8 @@ Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.micros
 ## Project Layout
 
 - `src/UncheckyNg.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
-- `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `OfferWarningForm`, `Localization`) and CLI commands.
-- `installer/UncheckyNg.iss` — native Win32 **Inno Setup 6** installer script (RU/EN localization, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
+- `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `OfferWarningForm`, `Localization`, 32 embedded `Locales/*.json` packs) and CLI commands.
+- `installer/UncheckyNg.iss` — native Win32 **Inno Setup 6** installer script (23-language wizard + auto-detection for all 32 app languages, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
 - `.github/workflows/release.yml` — GitHub Actions CI/release workflow (builds, runs tests, submits binaries and Inno Setup 6 installer to SignPath Foundation, and publishes GitHub Releases on `v*` tags).
 - `src/UncheckyNg.Setup` — optional standalone C# setup library & test harness (`SetupEngine`).
 - `src/UncheckyNg.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
@@ -58,7 +58,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNg.slnx -c Release
 
-# Run the full test suite (24 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / locale)
+# Run the full test suite (27 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNg.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

@@ -77,8 +77,8 @@ internal static class Program
         var initLangArg = args.FirstOrDefault(a => a.StartsWith("--init-language=", StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrEmpty(initLangArg))
         {
-            var langVal = initLangArg["--init-language=".Length..].Trim().ToLowerInvariant();
-            var normalizedLang = langVal == "en" ? "en" : "ru";
+            var langVal = initLangArg["--init-language=".Length..].Trim();
+            var normalizedLang = LanguageCatalog.ResolveInstallerLanguage(langVal);
             var settingsPath = SettingsStore.GetDefaultSettingsPath();
             if (!File.Exists(settingsPath))
                 SettingsStore.Save(new AppSettings { Language = normalizedLang }, settingsPath);

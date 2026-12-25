@@ -2,7 +2,7 @@ namespace UncheckyNg.Core;
 
 public static class DefaultRules
 {
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
 
     public static RulesConfig Create() => new()
     {
@@ -48,7 +48,16 @@ public static class DefaultRules
             @"установщик",
             @"инсталлятор",
             @"мастер\s+установки",
-            @"мастер\s+настройки"
+            @"мастер\s+настройки",
+            @"встановленн\w*",
+            @"інсталятор",
+            @"майстер\s+встановлення",
+            @"инсталиране",
+            @"инсталация",
+            @"инсталатор",
+            @"\b(installationsassistent|einrichtung|instalaci[oó]n|instala[cç][aã]o|instal·laci[oó]|installazione|instalator|instalacja|kreator|instalace|pr[uů]vodce|installatie|installasjon|asennus|telep[ií]t[eé]s|telep[ií]t[oő]|instalare|instalacija|paigaldus|paigaldamine|diegimas|kurulum|y[uü]kleme|pemasangan)\b",
+            @"\b(assistant\s+d['’]installation|procedura\s+guidata|c[aà]i\s+[dđ][aặ]t)\b",
+            @"εγκατ[αά]σταση|התקנה|安装|安裝|インストール|セットアップ|설치"
         ],
 
         InstallerProcessPatterns =
@@ -128,7 +137,12 @@ public static class DefaultRules
             @"принимаю\s+(услови|соглашени|лицензи)",
             @"согласен\s+с\s+(услови|соглашени|лицензи)",
             @"политик\w*\s+конфиденциальност",
-            @"пользовательск\w*\s+соглашени"
+            @"пользовательск\w*\s+соглашени",
+            @"ліцензійн\w*\s+угод",
+            @"умов\w*\s+використання",
+            @"лицензион\w*\s+споразумение",
+            @"\b(lizenz(vereinbarung|vertrag|bedingungen)|nutzungsbedingungen|contrat\s+de\s+licence|conditions\s+d['’]utilisation|acuerdo\s+de\s+licencia|contrato\s+de\s+licen[cç]a|acord\s+de\s+llic[eè]ncia|t[eé]rminos\s+de\s+uso|termos\s+de\s+uso|contratto\s+di\s+licenza|termini\s+di\s+utilizzo|licentieovereenkomst|umow\w*\s+licencyjn\w*|licen[cč]n[ií]\s+smlouv\w*|licensavtal|licensaftale|lisensavtale|k[aä]ytt[oö]oikeussopimus|licencszerz[oő]d[eé]s|acord\w*\s+de\s+licen[tț]\w*|licencn\w*\s+ugovor|litsentsileping\w*|licencijos\s+sutart\w*|lisans\s+s[oö]zle[sş]mes\w*|perjanjian\s+lisensi|th[oỏ]a\s+thu[aậ]n\s+gi[aấ]y\s+ph[eé]p)\b",
+            @"άδεια\s+χρήσης|הסכם\s+רישיון|许可协议|授權合約|授权协议|服务条款|隱私權政策|隐私政策|使用許諾|利用規約|ライセンス|사용권\s*계약|이용\s*약관|라이선스"
         ],
 
         CoreOptionGuardPatterns =
@@ -158,7 +172,11 @@ public static class DefaultRules
             @"только\s+для\s+меня",
             @"провер\w*\s+обновлени",
             @"перезагруз\w*",
-            @"удалить\s+(сохран[её]нн\w*\s+)?настройк"
+            @"удалить\s+(сохран[её]нн\w*\s+)?настройк",
+            @"ярлик\s+на\s+робочому\s+столі",
+            @"пряк\s+път\s+на\s+работния\s+плот",
+            @"\b(desktop[\s-]?(symbol|verkn[uü]pfung)|startmen[uü]|raccourci\s+sur\s+le\s+bureau|menu\s+d[eé]marrer|acceso\s+directo\s+en\s+el\s+escritorio|atalho\s+na\s+[aá]rea\s+de\s+trabalho|collegamento\s+sul\s+desktop|snelkoppeling\s+op\s+(het\s+)?bureaublad|skr[oó]t\s+na\s+pulpicie|z[aá]stupce\s+na\s+plo[sš]e|skrivbordsgenv[aä]g|skrivebordsgenvej|skrivebordssnarvei|ty[oö]p[oö]yd[aä]n\s+pikakuvake|asztali\s+parancsikon|comand[aă]\s+rapid[aă]\s+pe\s+desktop|pre[cč]ac\s+na\s+radnoj\s+povr[sš]ini|t[oö][oö]lauale\s+otsetee|nuorod\w*\s+darbalaukyje|masa[uü]st[uü]\s+k[iı]sayol\w*|pintasan\s+desktop|l[oố]i\s+t[aắ]t\s+tr[eê]n\s+m[aà]n\s+h[iì]nh)\b",
+            @"συντόμευση\s+στην\s+επιφάνεια|קיצור\s+דרך\s+בשולחן\s+העבודה|桌面快捷方式|桌面捷徑|开始菜单|開始功能表|デスクトップ.{0,12}ショートカット|スタートメニュー|바탕\s*화면.{0,10}바로\s*가기|시작\s*메뉴"
         ],
 
         OptOutNegationPatterns =
@@ -166,7 +184,10 @@ public static class DefaultRules
             @"^\s*(no[\s,]+thanks?|no[\s,]+i\s+(don'?t|do\s+not))\b",
             @"^\s*(don'?t|do\s+not)\s+(install|add|change|set|include|enable|download)\b",
             @"^\s*(skip|decline|disable|prevent)\b",
-            @"^\s*(нет[\s,]+спасибо|не\s+устанавливать|не\s+добавлять|не\s+менять|не\s+изменять|не\s+включать|отказаться|пропустить)\b"
+            @"^\s*(нет[\s,]+спасибо|не\s+устанавливать|не\s+добавлять|не\s+менять|не\s+изменять|не\s+включать|отказаться|пропустить)\b",
+            @"^\s*(ні[\s,]+дякую|не\s+встановлювати|не\s+додавати|не\s+змінювати|не\s+инсталирай|не[\s,]+благодаря)\b",
+            @"^\s*(nein[\s,]+danke|nicht\s+installieren|non[\s,]+merci|ne\s+pas\s+installer|no[\s,]+gracias|no\s+instalar|n[aã]o[\s,]+obrigado|n[aã]o\s+instalar|no[\s,]+grazie|non\s+installare|nee[\s,]+bedankt|niet\s+installeren|nie[\s,]+dzi[eę]kuj[eę]|nie\s+instaluj|ne[\s,]+d[eě]kuji|neinstalovat|nej[\s,]+tack|installera\s+inte|nej[\s,]+tak|installer\s+ikke|nei[\s,]+takk|ikke\s+installer|ei[\s,]+kiitos|[aä]l[aä]\s+asenna|nem[\s,]+k[oö]sz[oö]n[oö]m|ne\s+telep[ií]tse|nu[\s,]+mul[tț]umesc|nu\s+instala|ne[\s,]+hvala|ne\s+instaliraj|ei[\s,]+ait[aä]h|[aä]ra\s+paigalda|ne[\s,]+a[cč]i[uū]|nediegti|hay[iı]r[\s,]+te[sş]ekk[uü]rler|kurma|tidak[\s,]+terima\s+kasih|jangan\s+pasang|kh[oô]ng[\s,]+c[aả]m\s+[oơ]n|kh[oô]ng\s+c[aà]i)\b",
+            @"^\s*(όχι[\s,]+ευχαριστώ|να\s+μην\s+εγκατασταθεί|לא[\s,]+תודה|אל\s+תתקין|不安装|不安裝|不要安装|不要安裝|インストールしない|설치하지\s*않)"
         ],
 
         OfferPhrasePatterns =
@@ -205,7 +226,10 @@ public static class DefaultRules
             @"пробн\w*\s+верси\w*.{0,30}\b(установ|актив|попроб)",
             @"отправлять\s+(анонимн\w*\s+)?(статистик|данные\s+об\s+использовании|отч[её]ты)",
             @"подписаться\s+на\s+рассылк",
-            @"да[\s,]+установить\b"
+            @"да[\s,]+установить\b",
+            @"панел\w*\s+інструментів|стартов\w*\s+сторінк|пошуков\w*\s+систем|лент\w*\s+с\s+инструменти|начална\s+страница|търсачка\s+по\s+подразбиране",
+            @"\b(symbolleiste|startseite|standardsuchmaschine|gesponsert\w*|werbepartner|anonyme\s+nutzungsdaten|barre\s+d['’]outils|page\s+d['’]accueil|moteur\s+de\s+recherche\s+par\s+d[eé]faut|offre\s+partenaire|barra\s+de\s+herramientas|p[aá]gina\s+de\s+inicio|buscador\s+predeterminado|oferta\s+patrocinada|barra\s+de\s+ferramentas|p[aá]gina\s+inicial|mecanismo\s+de\s+pesquisa\s+padr[aã]o|barra\s+degli\s+strumenti|motore\s+di\s+ricerca\s+predefinito|pasek\s+narz[eę]dzi|stron[aę]\s+startow\w*|domy[sś]ln\w*\s+wyszukiwark\w*|panel\s+n[aá]stroj[uů]|domovsk\w*\s+str[aá]nk\w*|werkbalk|startpagina|standaardzoekmachine|ara[cç]\s+[cç]ubu[gğ]u|varsay[iı]lan\s+arama)\b",
+            @"γραμμή\s+εργαλείων|αρχική\s+σελίδα|סרגל\s+כלים|דף\s+הבית|מנוע\s+חיפוש\s+ברירת\s+מחדל|工具栏|工具列|设为首页|設為首頁|默认搜索引擎|預設搜尋引擎|默认浏览器|預設瀏覽器|推荐安装|推薦安裝|ツールバー|ホームページに設定|既定の検索|툴바|시작\s*페이지|기본\s*검색"
         ],
 
         SecondaryBrandKeywords =
@@ -292,13 +316,19 @@ public static class DefaultRules
         ExpressRadioPatterns =
         [
             @"\b(express|recommended|quick|default|standard|typical|full)\b",
-            @"\b(экспресс|быстр\w*|рекомендуем\w*|обычн\w*|стандартн\w*|полн\w*)\b"
+            @"\b(экспресс|быстр\w*|рекомендуем\w*|обычн\w*|стандартн\w*|полн\w*)\b",
+            @"\b(швидк\w*|рекомендован\w*|звичай\w*|бърз\w*|препоръч\w*)\b",
+            @"\b(schnell\w*|empfohlen\w*|rapide|recommand[eé]e?|r[aá]pid[ao]|recomendad[ao]|padr[aã]o|t[ií]pic[ao]|predefinit[ao]|standaard|aanbevolen|szybk\w*|zalecan\w*|rychl[aá]|doporu[cč]en[aá]|hurtig|anbefalet|anbefalt|snabb|rekommenderad|pika|suositeltu|gyors|aj[aá]nlott|rapid[aă]|recomandat[aă]|brza|preporu[cč]en\w*|kiir\w*|soovitatud|greit\w*|rekomenduojam\w*|h[iı]zl[iı]|[oö]nerilen|cepat|disarankan|nhanh|khuy[eế]n\s+ngh[iị])\b",
+            @"γρήγορη|προτεινόμενη|מהירה|מומלצת|快速|推荐|推薦|标准|標準|高速|標準インストール|推奨|빠른|권장|표준"
         ],
 
         CustomRadioPatterns =
         [
             @"\b(custom|advanced|manual)\b",
-            @"\b(выборочн\w*|расширенн\w*|ручн\w*|настройк\w*\s+параметр)\b"
+            @"\b(выборочн\w*|расширенн\w*|ручн\w*|настройк\w*\s+параметр)\b",
+            @"\b(вибірков\w*|розширен\w*|персонализиран\w*|разширен\w*)\b",
+            @"\b(benutzerdefiniert\w*|erweitert\w*|personnalis[eé]e?|avanc[eé]e?|personalizad[ao]|avanzad[ao]|avan[cç]ad[ao]|personalizzat[ao]|avanzat[ao]|aangepast\w*|geavanceerd\w*|niestandardow\w*|zaawansowan\w*|vlastn[ií]|pokro[cč]il[eé]|brugerdefineret|egendefinert|anpassad|mukautettu|egy[eé]ni|halad[oó]|personalizat[aă]|prilago[dđ]en\w*|kohandatud|pasirinktin\w*|[oö]zel|geli[sş]mi[sş]|kustom|t[uù]y\s+ch[iỉ]nh)\b",
+            @"προσαρμοσμένη|προχωρημένη|מותאמת\s+אישית|מתקדמת|自定义|自訂|高级|進階|カスタム|詳細設定|사용자\s*지정|고급"
         ],
 
         SuspiciousAcceptButtonPatterns =

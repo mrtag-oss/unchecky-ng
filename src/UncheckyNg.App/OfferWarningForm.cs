@@ -18,7 +18,7 @@ public sealed class OfferWarningForm : Form
     private Button _btnKeep = null!;
     private bool _busy;
 
-    public OfferWarningForm(ScanEvent scanEvent, UiStrings strings, Func<bool> onUncheckAgain, int stackIndex = 0)
+    public OfferWarningForm(ScanEvent scanEvent, UiStrings strings, Func<bool> onUncheckAgain, int stackIndex = 0, bool isRightToLeft = false)
     {
         _scanEvent = scanEvent;
         _onUncheckAgain = onUncheckAgain;
@@ -29,11 +29,11 @@ public sealed class OfferWarningForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         TopMost = true;
-        ClientSize = new Size(480, 250);
+        ClientSize = new Size(510, 260);
         Icon = TrayIconFactory.CreateShieldIcon(active: true, dryRun: true);
 
         BuildUi();
-        ApplyLocalization(strings);
+        ApplyLocalization(strings, isRightToLeft);
         PositionBottomRight(stackIndex);
     }
 
@@ -62,7 +62,8 @@ public sealed class OfferWarningForm : Form
         {
             Location = new Point(48, 12),
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold),
+            MaximumSize = new Size(446, 36),
+            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
             ForeColor = Color.White,
             BackColor = Color.Transparent
         };
@@ -124,8 +125,10 @@ public sealed class OfferWarningForm : Form
         Controls.Add(header);
     }
 
-    public void ApplyLocalization(UiStrings t)
+    public void ApplyLocalization(UiStrings t, bool isRightToLeft = false)
     {
+        RightToLeft = isRightToLeft ? RightToLeft.Yes : RightToLeft.No;
+        RightToLeftLayout = isRightToLeft;
         Text = t.RecheckWarnTitle;
         if (_scanEvent.Action == ControlAction.WarnCustomReverted)
         {

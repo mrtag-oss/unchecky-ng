@@ -1108,6 +1108,158 @@ internal static class Program
                 "Spoofed host rejected");
         });
 
+        Test("All 32 original Unchecky languages load cleanly with valid placeholders, filters, live switching, and Hebrew RTL", () =>
+        {
+            AssertEq(32, LanguageCatalog.Supported.Count, "Exactly 32 supported languages matching original Unchecky");
+
+            // Normalization & aliases
+            AssertEq("zh-CN", LanguageCatalog.Normalize("zh-Hans"), "zh-Hans -> zh-CN");
+            AssertEq("zh-CN", LanguageCatalog.Normalize("zh-SG"), "zh-SG -> zh-CN");
+            AssertEq("zh-TW", LanguageCatalog.Normalize("zh-Hant-TW"), "zh-Hant-TW -> zh-TW");
+            AssertEq("zh-TW", LanguageCatalog.Normalize("zh-HK"), "zh-HK -> zh-TW");
+            AssertEq("pt-BR", LanguageCatalog.Normalize("pt_br"), "pt_br -> pt-BR");
+            AssertEq("pt-BR", LanguageCatalog.Normalize("brazilianportuguese"), "Inno brazilianportuguese -> pt-BR");
+            AssertEq("pt-PT", LanguageCatalog.Normalize("pt"), "pt -> pt-PT");
+            AssertEq("nb", LanguageCatalog.Normalize("no-NO"), "no-NO -> nb");
+            AssertEq("nb", LanguageCatalog.Normalize("nn-NO"), "nn-NO -> nb");
+            AssertEq("he", LanguageCatalog.Normalize("iw-IL"), "Legacy iw-IL -> he");
+            AssertEq("id", LanguageCatalog.Normalize("in-ID"), "Legacy in-ID -> id");
+            AssertEq("uk", LanguageCatalog.Normalize("ua"), "ua -> uk");
+            AssertEq("es", LanguageCatalog.Normalize("es-MX"), "es-MX -> es");
+            AssertEq("en", LanguageCatalog.Normalize("xx-Unknown"), "Unknown -> en fallback");
+
+            // Installer language resolution (23 Inno languages + 9 auto-detected OS languages)
+            AssertEq("zh-CN", LanguageCatalog.ResolveInstallerLanguage("english-fallback", new System.Globalization.CultureInfo("zh-CN")),
+                "english-fallback auto-detects zh-CN");
+            AssertEq("vi", LanguageCatalog.ResolveInstallerLanguage("english-fallback", new System.Globalization.CultureInfo("vi-VN")),
+                "english-fallback auto-detects vi");
+            AssertEq("en", LanguageCatalog.ResolveInstallerLanguage("english-fallback", new System.Globalization.CultureInfo("ru-RU")),
+                "english-fallback preserves explicit EN when Inno had RU");
+            AssertEq("uk", LanguageCatalog.ResolveInstallerLanguage("uk", new System.Globalization.CultureInfo("en-US")),
+                "Explicit uk honored");
+            AssertEq("ja", LanguageCatalog.ResolveInstallerLanguage("auto", new System.Globalization.CultureInfo("ja-JP")),
+                "auto detects ja-JP");
+
+            var cyrillicRx = new Regex(@"[\u0400-\u04FF]");
+            var cyrillicLocales = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ru", "uk", "bg" };
+            var appAsm = typeof(UiStrings).Assembly;
+            var stringProps = typeof(UiStrings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.PropertyType == typeof(string))
+                .ToList();
+            var builtInRules = DefaultRules.Create().BlockedApps;
+
+            foreach (var info in LanguageCatalog.Supported)
+            {
+                var resName = $"UncheckyNg.App.Locales.{info.Code}.json";
+                using var stream = appAsm.GetManifestResourceStream(resName);
+                AssertTrue(stream is not null, $"Embedded locale JSON exists: {resName}");
+
+                var rawMap = JsonSerializer.Deserialize<Dictionary<string, string>>(stream!);
+                AssertTrue(rawMap is not null, $"Locale JSON parses cleanly: {info.Code}");
+                AssertEq(stringProps.Count, rawMap!.Count, $"Locale '{info.Code}' defines all {stringProps.Count} UI keys");
+
+                var t = UiStrings.For(info.Code);
+                foreach (var prop in stringProps)
+                {
+                    var val = (string?)prop.GetValue(t);
+                    AssertTrue(!string.IsNullOrWhiteSpace(val), $"{info.Code}.{prop.Name} is non-empty");
+                    if (!cyrillicLocales.Contains(info.Code))
+                        AssertFalse(cyrillicRx.IsMatch(val!), $"{info.Code}.{prop.Name} has zero leaked Cyrillic ('{val}')");
+                }
+
+                // Validate all string.Format templates execute cleanly
+                _ = string.Format(t.HostsStatusFormat, "hosts", t.HostsStateUpToDate, 37, 37, t.HostsWriteYes, "");
+                _ = string.Format(t.RecheckWarnBodyFormat, "setup.exe", "Offer");
+                _ = string.Format(t.CustomRevertWarnBodyFormat, "setup.exe", "Express");
+                _ = string.Format(t.ScanDoneFormat, 3);
+                _ = string.Format(t.BlocksSysFoundHeader, 2);
+                _ = string.Format(t.BlocksSysDoneFormat, 2, 0);
+
+                // Validate WinForms OpenFileDialog filter syntax
+                using (var dlg = new OpenFileDialog())
+                    dlg.Filter = t.BlocksFileDialogFilter;
+
+                // Validate built-in rule name localization & log event prefix replacement
+                foreach (var r in builtInRules)
+                {
+                    var locName = t.FormatBlockedRuleName(r);
+                    AssertTrue(!string.IsNullOrWhiteSpace(locName), $"{info.Code} formats built-in rule '{r.Id}'");
+                    if (!cyrillicLocales.Contains(info.Code))
+                        AssertFalse(cyrillicRx.IsMatch(locName), $"{info.Code} built-in rule '{r.Id}' has zero Cyrillic ('{locName}')");
+
+                    var ev = new ScanEvent(DateTimeOffset.Now, "Yandex", 1, "", $"{r.Name} (Yandex.exe)", ControlAction.BlockProcess, true, false, "test");
+                    var locEvent = t.FormatEventControlText(ev);
+                    AssertTrue(locEvent.StartsWith(locName, StringComparison.Ordinal) && locEvent.EndsWith("(Yandex.exe)", StringComparison.Ordinal),
+                        $"{info.Code} localizes BlockProcess event text for '{r.Id}'");
+                }
+            }
+
+            // Live switching across multiple scripts + Hebrew RTL toggle
+            using (var mainForm = new MainForm(forceMinimized: true))
+            {
+                mainForm.SetLanguage("de");
+                AssertEq(UiStrings.For("de").AppTitle, mainForm.Text, "MainForm live switched to DE");
+                AssertEq(RightToLeft.No, mainForm.RightToLeft, "DE is LTR");
+
+                mainForm.SetLanguage("ja");
+                AssertEq(UiStrings.For("ja").AppTitle, mainForm.Text, "MainForm live switched to JA");
+
+                mainForm.SetLanguage("zh-CN");
+                AssertEq(UiStrings.For("zh-CN").AppTitle, mainForm.Text, "MainForm live switched to zh-CN");
+
+                mainForm.SetLanguage("he");
+                AssertEq(UiStrings.For("he").AppTitle, mainForm.Text, "MainForm live switched to HE");
+                AssertEq(RightToLeft.Yes, mainForm.RightToLeft, "HE enables RTL");
+                AssertTrue(mainForm.RightToLeftLayout, "HE enables RightToLeftLayout");
+
+                mainForm.SetLanguage("en");
+                AssertEq(RightToLeft.No, mainForm.RightToLeft, "Switching back to EN restores LTR");
+                AssertFalse(mainForm.RightToLeftLayout, "Switching back to EN disables RightToLeftLayout");
+            }
+        });
+
+        Test("Multilingual installer detection rules (DE, FR, ES, PL, UK, ZH, JA, KO, HE)", () =>
+        {
+            AssertTrue(classifier.IsInstallerWindow(new(1, 10, "app", "#32770", "App Installationsassistent")), "DE title");
+            AssertTrue(classifier.IsInstallerWindow(new(2, 11, "app", "#32770", "Assistant d'installation")), "FR title");
+            AssertTrue(classifier.IsInstallerWindow(new(3, 12, "app", "#32770", "Встановлення MyApp")), "UK title");
+            AssertTrue(classifier.IsInstallerWindow(new(4, 13, "app", "#32770", "MyApp 安装向导")), "ZH title");
+            AssertTrue(classifier.IsInstallerWindow(new(5, 14, "app", "#32770", "MyApp インストール")), "JA title");
+            AssertTrue(classifier.IsInstallerWindow(new(6, 15, "app", "#32770", "MyApp 설치")), "KO title");
+
+            var win = new WindowCandidate(20, 300, "demo_setup", "TWizardForm", "Demo Setup");
+
+            // Guards protect localized EULAs, desktop shortcuts, and opt-outs
+            AssertAction(classifier, win, CheckBox("Ich akzeptiere die Lizenzvereinbarung"), ControlAction.None, "DE EULA safe");
+            AssertAction(classifier, win, CheckBox("J'accepte le contrat de licence"), ControlAction.None, "FR EULA safe");
+            AssertAction(classifier, win, CheckBox("Akceptuję umowę licencyjną"), ControlAction.None, "PL EULA safe");
+            AssertAction(classifier, win, CheckBox("我同意许可协议"), ControlAction.None, "ZH EULA safe");
+            AssertAction(classifier, win, CheckBox("使用許諾契約に同意する"), ControlAction.None, "JA EULA safe");
+            AssertAction(classifier, win, CheckBox("Desktopverknüpfung erstellen"), ControlAction.None, "DE desktop shortcut safe");
+            AssertAction(classifier, win, CheckBox("Créer un raccourci sur le bureau"), ControlAction.None, "FR desktop shortcut safe");
+            AssertAction(classifier, win, CheckBox("创建桌面快捷方式"), ControlAction.None, "ZH desktop shortcut safe");
+            AssertAction(classifier, win, CheckBox("Nein, danke — Symbolleiste nicht installieren"), ControlAction.None, "DE opt-out safe");
+            AssertAction(classifier, win, CheckBox("Ne pas installer la barre d'outils"), ControlAction.None, "FR opt-out safe");
+            AssertAction(classifier, win, CheckBox("不安装工具栏"), ControlAction.None, "ZH opt-out safe");
+
+            // Localized offers are unchecked
+            AssertAction(classifier, win, CheckBox("Kostenlose Symbolleiste installieren"), ControlAction.Uncheck, "DE toolbar offer");
+            AssertAction(classifier, win, CheckBox("Installer la barre d'outils gratuite"), ControlAction.Uncheck, "FR toolbar offer");
+            AssertAction(classifier, win, CheckBox("Zainstaluj pasek narzędzi i ustaw stronę startową"), ControlAction.Uncheck, "PL toolbar offer");
+            AssertAction(classifier, win, CheckBox("Встановити панель інструментів"), ControlAction.Uncheck, "UK toolbar offer");
+            AssertAction(classifier, win, CheckBox("安装工具栏并设为首页"), ControlAction.Uncheck, "ZH toolbar/homepage offer");
+            AssertAction(classifier, win, CheckBox("ツールバーをインストールしてホームページに設定"), ControlAction.Uncheck, "JA toolbar/homepage offer");
+            AssertAction(classifier, win, CheckBox("툴바 설치 및 시작 페이지 설정"), ControlAction.Uncheck, "KO toolbar/homepage offer");
+
+            // Localized Express -> Custom radio selection
+            var customDe = new ControlCandidate("rde", ControlKind.RadioButton, "Benutzerdefinierte Installation", false, true, true, 1, "Button", ["Schnellinstallation (empfohlen)", "Benutzerdefinierte Installation"], true);
+            var customFr = new ControlCandidate("rfr", ControlKind.RadioButton, "Installation personnalisée", false, true, true, 2, "Button", ["Installation rapide", "Installation personnalisée"], true);
+            var customZh = new ControlCandidate("rzh", ControlKind.RadioButton, "自定义安装", false, true, true, 3, "Button", ["快速安装", "自定义安装"], true);
+            AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customDe).Action, "DE Express -> Custom");
+            AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customFr).Action, "FR Express -> Custom");
+            AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customZh).Action, "ZH Express -> Custom");
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
     }

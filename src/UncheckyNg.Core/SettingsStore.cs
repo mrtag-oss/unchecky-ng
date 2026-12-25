@@ -27,7 +27,9 @@ public static class SettingsStore
         try
         {
             var json = File.ReadAllText(target);
-            return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+            loaded.Language = LanguageCatalog.Normalize(loaded.Language, AppSettings.GetDefaultLanguage());
+            return loaded;
         }
         catch
         {

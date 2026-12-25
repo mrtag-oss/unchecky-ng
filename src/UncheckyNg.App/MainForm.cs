@@ -465,9 +465,15 @@ public sealed class MainForm : Form
         var langPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 4, 0, 8) };
         _lblLanguage = new Label { Text = _t.LblLanguage, AutoSize = true, Padding = new Padding(0, 4, 8, 0) };
         langPanel.Controls.Add(_lblLanguage);
-        _cmbLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
-        _cmbLang.Items.AddRange(["ru", "en"]);
-        _cmbLang.SelectedItem = string.Equals(_settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+        _cmbLang = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 260,
+            MaxDropDownItems = 14
+        };
+        foreach (var langInfo in LanguageCatalog.Supported)
+            _cmbLang.Items.Add(langInfo);
+        SelectLanguageInCombo(_settings.Language);
         langPanel.Controls.Add(_cmbLang);
 
         _lblExclusions = new Label { Text = _t.LblExclusions, AutoSize = true, Padding = new Padding(0, 6, 0, 4) };
@@ -569,9 +575,10 @@ public sealed class MainForm : Form
             return;
 
         var key = ev.ControlKey ?? $"{ev.ProcessId}:{ev.ControlText}";
+        var isRtl = LanguageCatalog.IsRightToLeft(_settings.Language);
         if (_openRecheckWarnings.TryGetValue(key, out var existing) && !existing.IsDisposed)
         {
-            existing.ApplyLocalization(_t);
+            existing.ApplyLocalization(_t, isRtl);
             return;
         }
 
@@ -579,7 +586,8 @@ public sealed class MainForm : Form
             ev,
             _t,
             () => _scanner.TryRestoreTrackedControl(ev.ControlKey),
-            _openRecheckWarnings.Count);
+            _openRecheckWarnings.Count,
+            isRtl);
         popup.FormClosed += (_, _) => _openRecheckWarnings.Remove(key);
         _openRecheckWarnings[key] = popup;
         popup.Show();
@@ -936,7 +944,7 @@ public sealed class MainForm : Form
 
     private void SaveSettings()
     {
-        var newLang = _cmbLang.SelectedItem?.ToString() ?? "ru";
+        var newLang = (_cmbLang.SelectedItem as LanguageInfo)?.Code ?? LanguageCatalog.DefaultCode;
         _settings.DryRun = _chkDryRun.Checked;
         _settings.ShowNotifications = _chkNotifications.Checked;
         _settings.WarnOnRecheck = _chkWarnOnRecheck.Checked;
@@ -967,15 +975,33 @@ public sealed class MainForm : Form
 
     public void SetLanguage(string language)
     {
-        _settings.Language = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+        _settings.Language = LanguageCatalog.Normalize(language, AppSettings.GetDefaultLanguage());
         _t = UiStrings.For(_settings.Language);
-        if (_cmbLang is not null)
-            _cmbLang.SelectedItem = _settings.Language;
+        SelectLanguageInCombo(_settings.Language);
         ApplyLocalization();
+    }
+
+    private void SelectLanguageInCombo(string language)
+    {
+        if (_cmbLang is null)
+            return;
+        var code = LanguageCatalog.Normalize(language);
+        foreach (var item in _cmbLang.Items)
+        {
+            if (item is LanguageInfo info && string.Equals(info.Code, code, StringComparison.OrdinalIgnoreCase))
+            {
+                _cmbLang.SelectedItem = info;
+                return;
+            }
+        }
     }
 
     private void ApplyLocalization()
     {
+        var isRtl = LanguageCatalog.IsRightToLeft(_settings.Language);
+        RightToLeft = isRtl ? RightToLeft.Yes : RightToLeft.No;
+        RightToLeftLayout = isRtl;
+
         Text = _t.AppTitle;
 
         _trayOpenItem.Text = _t.TrayOpen;
@@ -1030,7 +1056,7 @@ public sealed class MainForm : Form
         foreach (var popup in _openRecheckWarnings.Values.ToList())
         {
             if (!popup.IsDisposed)
-                popup.ApplyLocalization(_t);
+                popup.ApplyLocalization(_t, isRtl);
         }
 
         LoadEventsToList();

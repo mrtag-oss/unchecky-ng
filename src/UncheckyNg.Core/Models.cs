@@ -208,10 +208,7 @@ public sealed class AppSettings
     public List<string> UserExcludedProcesses { get; set; } = [];
 
     public static string GetDefaultLanguage() =>
-        System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
-            .Equals("ru", StringComparison.OrdinalIgnoreCase)
-            ? "ru"
-            : "en";
+        LanguageCatalog.DetectFromCulture();
 }
 
 public sealed record HostsStatus(

@@ -57,7 +57,7 @@ public static class SetupEngine
             {
                 var saved = SettingsStore.Load(settingsPath);
                 if (!string.IsNullOrWhiteSpace(saved.Language))
-                    return string.Equals(saved.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+                    return LanguageCatalog.Normalize(saved.Language, AppSettings.GetDefaultLanguage());
             }
         }
         catch { }
