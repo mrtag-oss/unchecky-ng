@@ -1419,6 +1419,9 @@ internal static class Program
 
             var issPath = Path.Combine(repoRoot!, "installer", "UncheckyNg.iss");
             AssertTrue(File.Exists(issPath), "installer/UncheckyNg.iss exists");
+            var issText = File.ReadAllText(issPath);
+            AssertTrue(issText.Contains("DirExistsWarning=no", StringComparison.OrdinalIgnoreCase), "Inno Setup disables redundant Folder Exists prompt on upgrades");
+            AssertTrue(issText.Contains("DisableDirPage=auto", StringComparison.OrdinalIgnoreCase), "Inno Setup skips redundant destination page on upgrades");
             var postInstallLines = File.ReadAllLines(issPath)
                 .Where(l => l.Contains("postinstall", StringComparison.OrdinalIgnoreCase) && !l.TrimStart().StartsWith(';'))
                 .ToList();
