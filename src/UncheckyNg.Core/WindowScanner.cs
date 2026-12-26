@@ -901,7 +901,8 @@ public sealed class WindowScanner
             DryRun: false,
             Reason: $"Previously unchecked offer checkbox was re-checked ({decision.Reason})",
             RequiresElevation: false,
-            ControlKey: sessionKey);
+            ControlKey: sessionKey,
+            WindowHandle: (long)window.Handle);
 
     private static ScanEvent CreateCustomRevertedWarningEvent(
         WindowCandidate window, string expressText, string customText, ClassificationResult decision, string sessionKey) =>
@@ -916,7 +917,8 @@ public sealed class WindowScanner
             DryRun: false,
             Reason: $"Switched back from '{customText}' to '{expressText}' ({decision.Reason})",
             RequiresElevation: false,
-            ControlKey: sessionKey);
+            ControlKey: sessionKey,
+            WindowHandle: (long)window.Handle);
 
     private bool MarkIfNew(string sessionKey, bool dryRun)
     {

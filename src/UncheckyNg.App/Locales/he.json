@@ -60,6 +60,8 @@
   "BalloonWarn": "זוהתה הצעה שעשויה להיות לא רצויה: ",
   "BalloonRechecked": "אזהרה! הצעה שבוטלה סומנה שוב: ",
   "BalloonCustomReverted": "אזהרה! נבחרה שוב התקנה מהירה/רגילה: ",
+  "BalloonClickToUncheck": "לחץ על התראה זו כדי לבטל את הסימון שוב.",
+  "BalloonClickToRestoreCustom": "לחץ על התראה זו כדי לחזור להתקנה מותאמת אישית.",
   "BalloonNeedAdmin": "תוכנת ההתקנה רצה כמנהל (לחץ להפעלה מחדש של UncheckyNg כמנהל): ",
   "BalloonBlocked": "ההפעלה נחסמה: ",
   "RecheckWarnTitle": "UncheckyNg — אזהרה",

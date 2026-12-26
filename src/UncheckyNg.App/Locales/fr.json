@@ -60,6 +60,8 @@
   "BalloonWarn": "Offre potentiellement indésirable détectée : ",
   "BalloonRechecked": "Attention ! Une offre décochée a été recochée : ",
   "BalloonCustomReverted": "Attention ! L'installation rapide/standard a été resélectionnée : ",
+  "BalloonClickToUncheck": "Cliquez sur cette notification pour la décocher à nouveau.",
+  "BalloonClickToRestoreCustom": "Cliquez sur cette notification pour revenir à Personnalisée.",
   "BalloonNeedAdmin": "L'installateur s'exécute en administrateur (cliquez pour relancer UncheckyNg élevé) : ",
   "BalloonBlocked": "Lancement bloqué : ",
   "RecheckWarnTitle": "UncheckyNg — Avertissement",

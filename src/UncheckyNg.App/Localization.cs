@@ -67,6 +67,8 @@ public sealed record UiStrings(
     string BalloonWarn,
     string BalloonRechecked,
     string BalloonCustomReverted,
+    string BalloonClickToUncheck,
+    string BalloonClickToRestoreCustom,
     string BalloonNeedAdmin,
     string BalloonBlocked,
     string RecheckWarnTitle,
@@ -162,6 +164,36 @@ public sealed record UiStrings(
         text = ReplaceBuiltInRulePrefix(text, AllBuiltInMaxNames.Value, BuiltInBlockMaxName);
         text = ReplaceBuiltInRulePrefix(text, AllBuiltIn360Names.Value, BuiltInBlock360Name);
         return text;
+    }
+
+    /// <summary>
+    /// Formats a native Windows tray toast message for re-check / Express-revert warnings
+    /// within the Win32 NOTIFYICONDATA.szInfo 255-character limit so the click-to-restore hint is never clipped.
+    /// </summary>
+    public string FormatWarningBalloonText(ScanEvent ev)
+    {
+        const int maxTotalChars = 250;
+        var prefix = ev.Action == ControlAction.WarnCustomReverted
+            ? BalloonCustomReverted
+            : BalloonRechecked;
+        var hint = ev.Action == ControlAction.WarnCustomReverted
+            ? BalloonClickToRestoreCustom
+            : BalloonClickToUncheck;
+        var controlText = FormatEventControlText(ev);
+        var suffix = "\n" + hint;
+
+        var budget = maxTotalChars - prefix.Length - suffix.Length;
+        if (budget <= 4)
+        {
+            var combined = $"{prefix}{controlText}{suffix}";
+            return combined.Length <= maxTotalChars ? combined : combined[..(maxTotalChars - 1)] + "…";
+        }
+
+        var trimmedControl = controlText.Length <= budget
+            ? controlText
+            : controlText[..(budget - 1)].TrimEnd() + "…";
+
+        return $"{prefix}{trimmedControl}{suffix}";
     }
 
     private static HashSet<string> CollectBuiltInNames(Func<UiStrings, string> selector)
@@ -271,6 +303,8 @@ public sealed record UiStrings(
             BalloonWarn: Get(nameof(BalloonWarn), baseFallback.BalloonWarn),
             BalloonRechecked: Get(nameof(BalloonRechecked), baseFallback.BalloonRechecked),
             BalloonCustomReverted: Get(nameof(BalloonCustomReverted), baseFallback.BalloonCustomReverted),
+            BalloonClickToUncheck: Get(nameof(BalloonClickToUncheck), baseFallback.BalloonClickToUncheck),
+            BalloonClickToRestoreCustom: Get(nameof(BalloonClickToRestoreCustom), baseFallback.BalloonClickToRestoreCustom),
             BalloonNeedAdmin: Get(nameof(BalloonNeedAdmin), baseFallback.BalloonNeedAdmin),
             BalloonBlocked: Get(nameof(BalloonBlocked), baseFallback.BalloonBlocked),
             RecheckWarnTitle: Get(nameof(RecheckWarnTitle), baseFallback.RecheckWarnTitle),
@@ -379,6 +413,8 @@ public sealed record UiStrings(
         BalloonWarn: "Potential unwanted offer detected: ",
         BalloonRechecked: "Warning! Previously unchecked offer was re-checked: ",
         BalloonCustomReverted: "Warning! Express/Typical install was re-selected: ",
+        BalloonClickToUncheck: "Click this notification to uncheck it again.",
+        BalloonClickToRestoreCustom: "Click this notification to switch back to Custom.",
         BalloonNeedAdmin: "Installer runs as Administrator (click to restart UncheckyNg elevated): ",
         BalloonBlocked: "Blocked launch: ",
         RecheckWarnTitle: "UncheckyNg — Warning",

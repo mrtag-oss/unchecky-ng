@@ -60,6 +60,8 @@
   "BalloonWarn": "Aptiktas potencialiai nepageidaujamas pasiūlymas: ",
   "BalloonRechecked": "Įspėjimas! Nuimtas pasiūlymas vėl pažymėtas: ",
   "BalloonCustomReverted": "Įspėjimas! Vėl pasirinktas greitasis/įprastas diegimas: ",
+  "BalloonClickToUncheck": "Spustelėkite šį pranešimą, kad vėl nuimtumėte varnelę.",
+  "BalloonClickToRestoreCustom": "Spustelėkite šį pranešimą, kad grįžtumėte prie pasirinktinio.",
   "BalloonNeedAdmin": "Diegimo programa veikia kaip administratorius (spustelėkite, kad paleistumėte UncheckyNg su teisėmis): ",
   "BalloonBlocked": "Paleidimas užblokuotas: ",
   "RecheckWarnTitle": "UncheckyNg — Įspėjimas",

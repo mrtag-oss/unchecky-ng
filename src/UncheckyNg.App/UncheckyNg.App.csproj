@@ -10,7 +10,7 @@
     <AssemblyName>UncheckyNg</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Assets\uncheckyng.ico</ApplicationIcon>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Product>UncheckyNg</Product>
     <Description>Clean-room, injection-free installer offer guard</Description>
   </PropertyGroup>

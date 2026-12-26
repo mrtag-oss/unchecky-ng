@@ -60,6 +60,8 @@
   "BalloonWarn": "偵測到潛在的不需要推廣項目: ",
   "BalloonRechecked": "警告！已取消的推廣項目被重新勾選: ",
   "BalloonCustomReverted": "警告！快速/標準安裝被重新選取: ",
+  "BalloonClickToUncheck": "點擊此通知即可再次取消勾選。",
+  "BalloonClickToRestoreCustom": "點擊此通知即可切回自訂安裝。",
   "BalloonNeedAdmin": "安裝程式正以管理員權限執行（點擊以管理員身分重啟 UncheckyNg）: ",
   "BalloonBlocked": "已封鎖啟動: ",
   "RecheckWarnTitle": "UncheckyNg — 警告",

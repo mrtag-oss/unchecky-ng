@@ -60,6 +60,8 @@
   "BalloonWarn": "Ofertă potențial nedorită detectată: ",
   "BalloonRechecked": "Atenție! O ofertă debifată a fost bifată din nou: ",
   "BalloonCustomReverted": "Atenție! Instalarea rapidă/tipică a fost selectată din nou: ",
+  "BalloonClickToUncheck": "Apasă pe această notificare pentru a debifa din nou.",
+  "BalloonClickToRestoreCustom": "Apasă pe această notificare pentru a reveni la Personalizată.",
   "BalloonNeedAdmin": "Instalatorul rulează ca administrator (clic pentru a reporni UncheckyNg cu drepturi): ",
   "BalloonBlocked": "Lansare blocată: ",
   "RecheckWarnTitle": "UncheckyNg — Avertisment",

@@ -60,6 +60,8 @@
   "BalloonWarn": "不要なオファーの可能性を検出: ",
   "BalloonRechecked": "警告！チェック解除済みのオファーが再チェックされました: ",
   "BalloonCustomReverted": "警告！高速/標準インストールが再選択されました: ",
+  "BalloonClickToUncheck": "この通知をクリックすると、もう一度チェックを外します。",
+  "BalloonClickToRestoreCustom": "この通知をクリックすると、カスタムに戻します。",
   "BalloonNeedAdmin": "インストーラーは管理者権限で実行中です (クリックして UncheckyNg を管理者として再起動): ",
   "BalloonBlocked": "起動をブロックしました: ",
   "RecheckWarnTitle": "UncheckyNg — 警告",

@@ -60,6 +60,8 @@
   "BalloonWarn": "Zjištěna potenciálně nežádoucí nabídka: ",
   "BalloonRechecked": "Upozornění! Odškrtnutá nabídka byla znovu zaškrtnuta: ",
   "BalloonCustomReverted": "Upozornění! Znovu byla vybrána rychlá/typická instalace: ",
+  "BalloonClickToUncheck": "Kliknutím na toto oznámení volbu znovu odškrtnete.",
+  "BalloonClickToRestoreCustom": "Kliknutím na toto oznámení vrátíte vlastní instalaci.",
   "BalloonNeedAdmin": "Instalátor běží jako správce (klikněte pro restart UncheckyNg s právy správce): ",
   "BalloonBlocked": "Spuštění zablokováno: ",
   "RecheckWarnTitle": "UncheckyNg — Upozornění",

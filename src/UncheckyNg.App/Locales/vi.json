@@ -60,6 +60,8 @@
   "BalloonWarn": "Phát hiện đề xuất có thể không mong muốn: ",
   "BalloonRechecked": "Cảnh báo! Mục đã bỏ chọn vừa được chọn lại: ",
   "BalloonCustomReverted": "Cảnh báo! Chế độ cài đặt nhanh/mặc định vừa được chọn lại: ",
+  "BalloonClickToUncheck": "Nhấn vào thông báo này để bỏ chọn lại.",
+  "BalloonClickToRestoreCustom": "Nhấn vào thông báo này để quay lại Tùy chỉnh.",
   "BalloonNeedAdmin": "Trình cài đặt đang chạy quyền quản trị (nhấn để mở lại UncheckyNg quyền quản trị): ",
   "BalloonBlocked": "Đã chặn khởi chạy: ",
   "RecheckWarnTitle": "UncheckyNg — Cảnh báo",

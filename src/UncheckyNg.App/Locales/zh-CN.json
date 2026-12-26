@@ -60,6 +60,8 @@
   "BalloonWarn": "检测到可能的捆绑推广项: ",
   "BalloonRechecked": "警告！已取消的推广项被重新勾选: ",
   "BalloonCustomReverted": "警告！快速/标准安装被重新选中: ",
+  "BalloonClickToUncheck": "点击此通知可再次取消勾选。",
+  "BalloonClickToRestoreCustom": "点击此通知可切回自定义安装。",
   "BalloonNeedAdmin": "安装程序正以管理员权限运行（点击以管理员身份重启 UncheckyNg）: ",
   "BalloonBlocked": "已拦截启动: ",
   "RecheckWarnTitle": "UncheckyNg — 警告",

@@ -141,7 +141,8 @@ public sealed record ScanEvent(
     bool DryRun,
     string Reason,
     bool RequiresElevation = false,
-    string? ControlKey = null
+    string? ControlKey = null,
+    [property: JsonIgnore] long WindowHandle = 0
 );
 
 public sealed class RulesConfig

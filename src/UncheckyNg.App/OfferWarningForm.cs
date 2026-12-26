@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using UncheckyNg.Core;
 
 namespace UncheckyNg.App;
@@ -34,7 +35,7 @@ public sealed class OfferWarningForm : Form
 
         BuildUi();
         ApplyLocalization(strings, isRightToLeft);
-        PositionBottomRight(stackIndex);
+        PositionSafely(stackIndex);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -166,15 +167,118 @@ public sealed class OfferWarningForm : Form
         }
     }
 
-    private void PositionBottomRight(int stackIndex)
+    private void PositionSafely(int stackIndex)
     {
-        var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
-        const int margin = 16;
-        var yOffset = (stackIndex % 3) * (Height + 10);
-        var x = Math.Max(wa.Left + margin, wa.Right - Width - margin);
-        var y = Math.Max(wa.Top + margin, wa.Bottom - Height - margin - yOffset);
-        Location = new Point(x, y);
+        var primaryWa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
+        Rectangle? installerBounds = TryGetVisibleWindowRect((nint)_scanEvent.WindowHandle);
+        var targetWa = installerBounds.HasValue
+            ? Screen.FromRectangle(installerBounds.Value).WorkingArea
+            : primaryWa;
+
+        Location = ComputeSafeLocation(installerBounds, Size, targetWa, primaryWa, stackIndex);
     }
+
+    /// <summary>
+    /// Positions the warning popup beside/above the installer window (or top-right when no window rect
+    /// is available), strictly avoiding the Windows 10/11 bottom-right notification toast area.
+    /// </summary>
+    public static Point ComputeSafeLocation(
+        Rectangle? installerBounds,
+        Size popupSize,
+        Rectangle targetWorkingArea,
+        Rectangle primaryWorkingArea,
+        int stackIndex = 0)
+    {
+        const int margin = 16;
+        const int gap = 12;
+        const int toastReserveWidth = 420;
+        const int toastReserveHeight = 260;
+
+        var toastZone = new Rectangle(
+            primaryWorkingArea.Right - toastReserveWidth,
+            primaryWorkingArea.Bottom - toastReserveHeight,
+            toastReserveWidth,
+            toastReserveHeight);
+
+        int x;
+        int y;
+
+        if (installerBounds is { Width: > 40, Height: > 40 } inst)
+        {
+            var cascade = (stackIndex % 3) * 28;
+            if (inst.Right + gap + popupSize.Width <= targetWorkingArea.Right - margin)
+            {
+                // Place cleanly to the right of the installer window.
+                x = inst.Right + gap;
+                y = inst.Top + cascade;
+            }
+            else if (inst.Left - gap - popupSize.Width >= targetWorkingArea.Left + margin)
+            {
+                // Place cleanly to the left of the installer window.
+                x = inst.Left - gap - popupSize.Width;
+                y = inst.Top + cascade;
+            }
+            else if (inst.Top - gap - popupSize.Height >= targetWorkingArea.Top + margin)
+            {
+                // Place cleanly above the installer window.
+                x = inst.Left + (inst.Width - popupSize.Width) / 2;
+                y = inst.Top - gap - popupSize.Height - cascade;
+            }
+            else
+            {
+                // Fallback for maximized/large installers: top-right of that monitor.
+                x = targetWorkingArea.Right - popupSize.Width - margin;
+                y = targetWorkingArea.Top + margin + (stackIndex % 3) * (popupSize.Height + 10);
+            }
+        }
+        else
+        {
+            // No installer rect: top-right of primary screen (immune to bottom-right Windows toasts).
+            x = primaryWorkingArea.Right - popupSize.Width - margin;
+            y = primaryWorkingArea.Top + margin + (stackIndex % 3) * (popupSize.Height + 10);
+        }
+
+        // Clamp within target monitor working area.
+        var maxX = Math.Max(targetWorkingArea.Left + margin, targetWorkingArea.Right - popupSize.Width - margin);
+        var maxY = Math.Max(targetWorkingArea.Top + margin, targetWorkingArea.Bottom - popupSize.Height - margin);
+        x = Math.Clamp(x, targetWorkingArea.Left + margin, maxX);
+        y = Math.Clamp(y, targetWorkingArea.Top + margin, maxY);
+
+        // Final guarantee: never intersect the Windows bottom-right notification toast zone.
+        var popupRect = new Rectangle(x, y, popupSize.Width, popupSize.Height);
+        if (popupRect.IntersectsWith(toastZone))
+        {
+            var liftedY = toastZone.Top - popupSize.Height - margin - (stackIndex % 3) * 28;
+            y = Math.Clamp(liftedY, targetWorkingArea.Top + margin, maxY);
+        }
+
+        return new Point(x, y);
+    }
+
+    private static Rectangle? TryGetVisibleWindowRect(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+            return null;
+        if (!GetWindowRect(hwnd, out var r))
+            return null;
+        var rect = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        return rect.Width > 40 && rect.Height > 40 ? rect : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hWnd);
 
     private static Bitmap CreateWarningBitmap(int size)
     {

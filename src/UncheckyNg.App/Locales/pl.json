@@ -60,6 +60,8 @@
   "BalloonWarn": "Wykryto potencjalnie niechcianą ofertę: ",
   "BalloonRechecked": "Uwaga! Odznaczona oferta została ponownie zaznaczona: ",
   "BalloonCustomReverted": "Uwaga! Ponownie wybrano instalację ekspresową/standardową: ",
+  "BalloonClickToUncheck": "Kliknij to powiadomienie, aby odznaczyć ponownie.",
+  "BalloonClickToRestoreCustom": "Kliknij to powiadomienie, aby wrócić do niestandardowej.",
   "BalloonNeedAdmin": "Instalator działa jako administrator (kliknij, aby uruchomić UncheckyNg z uprawnieniami): ",
   "BalloonBlocked": "Zablokowano uruchomienie: ",
   "RecheckWarnTitle": "UncheckyNg — Ostrzeżenie",

@@ -60,6 +60,8 @@
   "BalloonWarn": "Potentiellt oönskat erbjudande upptäckt: ",
   "BalloonRechecked": "Varning! Tidigare avmarkerat erbjudande markerades igen: ",
   "BalloonCustomReverted": "Varning! Snabb/standardinstallation valdes igen: ",
+  "BalloonClickToUncheck": "Klicka på aviseringen för att avmarkera igen.",
+  "BalloonClickToRestoreCustom": "Klicka på aviseringen för att byta tillbaka till Anpassad.",
   "BalloonNeedAdmin": "Installationsprogrammet körs som administratör (klicka för att starta om UncheckyNg förhöjt): ",
   "BalloonBlocked": "Start blockerad: ",
   "RecheckWarnTitle": "UncheckyNg — Varning",

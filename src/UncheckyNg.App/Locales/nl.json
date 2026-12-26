@@ -60,6 +60,8 @@
   "BalloonWarn": "Mogelijk ongewenste aanbieding gedetecteerd: ",
   "BalloonRechecked": "Waarschuwing! Uitgevinkte aanbieding opnieuw aangevinkt: ",
   "BalloonCustomReverted": "Waarschuwing! Snelle/standaardinstallatie opnieuw gekozen: ",
+  "BalloonClickToUncheck": "Klik op deze melding om opnieuw uit te vinken.",
+  "BalloonClickToRestoreCustom": "Klik op deze melding om terug te keren naar Aangepast.",
   "BalloonNeedAdmin": "Installatieprogramma draait als administrator (klik om UncheckyNg verhoogd te herstarten): ",
   "BalloonBlocked": "Start geblokkeerd: ",
   "RecheckWarnTitle": "UncheckyNg — Waarschuwing",

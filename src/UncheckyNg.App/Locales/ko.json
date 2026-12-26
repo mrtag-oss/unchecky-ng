@@ -60,6 +60,8 @@
   "BalloonWarn": "원치 않는 제안 가능성 감지: ",
   "BalloonRechecked": "경고! 해제된 제안이 다시 선택되었습니다: ",
   "BalloonCustomReverted": "경고! 빠른/일반 설치가 다시 선택되었습니다: ",
+  "BalloonClickToUncheck": "이 알림을 클릭하면 다시 체크 해제합니다.",
+  "BalloonClickToRestoreCustom": "이 알림을 클릭하면 사용자 지정으로 되돌립니다.",
   "BalloonNeedAdmin": "설치 프로그램이 관리자 권한으로 실행 중입니다 (클릭하여 UncheckyNg를 관리자로 다시 시작): ",
   "BalloonBlocked": "실행 차단됨: ",
   "RecheckWarnTitle": "UncheckyNg — 경고",

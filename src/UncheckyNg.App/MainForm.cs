@@ -33,6 +33,7 @@ public sealed class MainForm : Form
     private readonly ToolStripMenuItem _trayRestartAdminItem;
     private readonly ToolStripMenuItem _trayExitItem;
     private bool _lastBalloonNeedsAdmin;
+    private string? _lastBalloonRestoreControlKey;
 
     private TabControl _tabs = null!;
     private TabPage _tabOverview = null!;
@@ -84,7 +85,6 @@ public sealed class MainForm : Form
     private CheckBox _chkWarnOnRecheck = null!;
     private CheckBox _chkStartMinimized = null!;
     private CheckBox _chkStartWithWindows = null!;
-    private readonly Dictionary<string, OfferWarningForm> _openRecheckWarnings = new(StringComparer.Ordinal);
     private Label _lblInterval = null!;
     private Label _lblLanguage = null!;
     private Label _lblExclusions = null!;
@@ -124,12 +124,11 @@ public sealed class MainForm : Form
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => ShowAndActivate();
-        _trayIcon.BalloonTipClicked += (_, _) =>
+        _trayIcon.BalloonTipClicked += (_, _) => OnBalloonTipClicked();
+        _trayIcon.BalloonTipClosed += (_, _) =>
         {
-            if (_lastBalloonNeedsAdmin && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
-                RestartAsAdministrator();
-            else
-                ShowAndActivate();
+            _lastBalloonNeedsAdmin = false;
+            _lastBalloonRestoreControlKey = null;
         };
 
         _suppressInitialShow = forceMinimized || _settings.StartMinimized;
@@ -539,9 +538,24 @@ public sealed class MainForm : Form
         BeginInvoke(() =>
         {
             LoadEventsToList();
-            if (_settings.ShowNotifications)
+
+            var isRevertWarning = ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted;
+            if (isRevertWarning)
+            {
+                if (_settings.WarnOnRecheck && !_allowExit)
+                {
+                    _lastBalloonNeedsAdmin = false;
+                    _lastBalloonRestoreControlKey = ev.ControlKey;
+                    var title = _t.RecheckWarnTitle.Length <= 63 ? _t.RecheckWarnTitle : _t.BalloonTitle;
+                    _trayIcon.ShowBalloonTip(7000, title, _t.FormatWarningBalloonText(ev), ToolTipIcon.Warning);
+                }
+                return;
+            }
+
+            if (_settings.ShowNotifications && !_allowExit)
             {
                 _lastBalloonNeedsAdmin = ev.RequiresElevation;
+                _lastBalloonRestoreControlKey = null;
                 var controlText = _t.FormatEventControlText(ev);
                 var text = ev.RequiresElevation
                     ? $"{_t.BalloonNeedAdmin}{ev.ProcessName}"
@@ -550,47 +564,38 @@ public sealed class MainForm : Form
                         ControlAction.Uncheck => _t.BalloonUnchecked,
                         ControlAction.SelectCustomOption => _t.BalloonCustom,
                         ControlAction.BlockProcess => _t.BalloonBlocked,
-                        ControlAction.WarnRechecked => _t.BalloonRechecked,
-                        ControlAction.WarnCustomReverted => _t.BalloonCustomReverted,
                         _ => _t.BalloonWarn
                     })}{controlText}";
-                var isWarningAction = ev.Action is ControlAction.Warn or ControlAction.WarnRechecked or ControlAction.WarnCustomReverted;
                 _trayIcon.ShowBalloonTip(
-                    ev.RequiresElevation || ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted ? 5000 : 3500,
+                    ev.RequiresElevation ? 5000 : 3500,
                     _t.BalloonTitle,
                     text,
-                    isWarningAction || ev.RequiresElevation
+                    ev.Action == ControlAction.Warn || ev.RequiresElevation
                         ? ToolTipIcon.Warning
                         : ToolTipIcon.Info);
             }
-
-            if (ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted && _settings.WarnOnRecheck)
-                ShowRecheckWarningPopup(ev);
         });
     }
 
-    private void ShowRecheckWarningPopup(ScanEvent ev)
+    private void OnBalloonTipClicked()
     {
-        if (IsDisposed || _allowExit)
-            return;
-
-        var key = ev.ControlKey ?? $"{ev.ProcessId}:{ev.ControlText}";
-        var isRtl = LanguageCatalog.IsRightToLeft(_settings.Language);
-        if (_openRecheckWarnings.TryGetValue(key, out var existing) && !existing.IsDisposed)
+        if (_lastBalloonNeedsAdmin && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
         {
-            existing.ApplyLocalization(_t, isRtl);
+            _lastBalloonNeedsAdmin = false;
+            _lastBalloonRestoreControlKey = null;
+            RestartAsAdministrator();
             return;
         }
 
-        var popup = new OfferWarningForm(
-            ev,
-            _t,
-            () => _scanner.TryRestoreTrackedControl(ev.ControlKey),
-            _openRecheckWarnings.Count,
-            isRtl);
-        popup.FormClosed += (_, _) => _openRecheckWarnings.Remove(key);
-        _openRecheckWarnings[key] = popup;
-        popup.Show();
+        if (!string.IsNullOrEmpty(_lastBalloonRestoreControlKey))
+        {
+            var restoreKey = _lastBalloonRestoreControlKey;
+            _lastBalloonRestoreControlKey = null;
+            _ = Task.Run(() => _scanner.TryRestoreTrackedControl(restoreKey));
+            return;
+        }
+
+        ShowAndActivate();
     }
 
     private void LoadEventsToList()
@@ -1053,12 +1058,6 @@ public sealed class MainForm : Form
         _lblExclusions.Text = _t.LblExclusions;
         _btnSaveSettings.Text = _t.BtnSaveSettings;
 
-        foreach (var popup in _openRecheckWarnings.Values.ToList())
-        {
-            if (!popup.IsDisposed)
-                popup.ApplyLocalization(_t, isRtl);
-        }
-
         LoadEventsToList();
         RefreshBlocksTab();
         RefreshHostsTab();
@@ -1192,12 +1191,6 @@ public sealed class MainForm : Form
             ShowInTaskbar = false;
             return;
         }
-
-        foreach (var popup in _openRecheckWarnings.Values.ToList())
-        {
-            try { if (!popup.IsDisposed) popup.Close(); } catch { }
-        }
-        _openRecheckWarnings.Clear();
 
         StopTrayReadinessWatch();
         _engine.Dispose();

@@ -60,6 +60,8 @@
   "BalloonWarn": "Tuvastati võimalik soovimatu pakkumine: ",
   "BalloonRechecked": "Hoiatus! Eemaldatud pakkumine märgiti uuesti: ",
   "BalloonCustomReverted": "Hoiatus! Kiir-/tavapaigaldus valiti uuesti: ",
+  "BalloonClickToUncheck": "Klõpsa sellel teavitusel, et märge uuesti eemaldada.",
+  "BalloonClickToRestoreCustom": "Klõpsa sellel teavitusel, et naasta kohandatud paigaldusele.",
   "BalloonNeedAdmin": "Paigaldaja töötab administraatorina (klõpsa UncheckyNg kõrgendatud taaskäivitamiseks): ",
   "BalloonBlocked": "Käivitamine blokeeritud: ",
   "RecheckWarnTitle": "UncheckyNg — Hoiatus",

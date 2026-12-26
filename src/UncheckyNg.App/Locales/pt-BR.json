@@ -60,6 +60,8 @@
   "BalloonWarn": "Possível oferta indesejada detectada: ",
   "BalloonRechecked": "Aviso! Uma oferta desmarcada foi marcada novamente: ",
   "BalloonCustomReverted": "Aviso! A instalação rápida/típica foi selecionada novamente: ",
+  "BalloonClickToUncheck": "Clique nesta notificação para desmarcar novamente.",
+  "BalloonClickToRestoreCustom": "Clique nesta notificação para voltar para Personalizada.",
   "BalloonNeedAdmin": "O instalador está rodando como administrador (clique para reiniciar o UncheckyNg elevado): ",
   "BalloonBlocked": "Execução bloqueada: ",
   "RecheckWarnTitle": "UncheckyNg — Aviso",

@@ -13,7 +13,7 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 - **Smart Offer Removal & Re-check Warnings**:
   - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU) and switches `Express / Typical` radio options to `Custom`.
   - **False-positive protection**: protects license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes.
-  - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNg shows a non-blocking topmost warning popup with a one-click restore button (`Uncheck it again` / `Switch back to Custom`) instead of fighting the user in a loop.
+  - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNg shows a single native Windows notification (click it to uncheck the offer / switch back to Custom, or dismiss it to keep your choice) instead of fighting the user in a loop.
 - **App Blocks (Wildcards + Renamed `.exe` Detection)**:
   - Blocks unwanted installers and applications directly inside UncheckyNg (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
   - Supports `*` / `?` process-name wildcards and filename-independent **PE `VersionInfo` metadata + Authenticode publisher signature** detection (`crypt32.dll`, offline with zero network calls) so renamed `.exe` files are still caught.
@@ -58,7 +58,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNg.slnx -c Release
 
-# Run the full test suite (27 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / 32-language locale)
+# Run the full test suite (28 tests: unit + live Win32 / UIA / TACLCheckBox / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNg.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

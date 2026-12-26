@@ -60,6 +60,8 @@
   "BalloonWarn": "Potensi penawaran tidak diinginkan terdeteksi: ",
   "BalloonRechecked": "Peringatan! Penawaran yang dihapus centangnya dicentang lagi: ",
   "BalloonCustomReverted": "Peringatan! Instalasi cepat/standar dipilih lagi: ",
+  "BalloonClickToUncheck": "Klik notifikasi ini untuk menghapus centang lagi.",
+  "BalloonClickToRestoreCustom": "Klik notifikasi ini untuk kembali ke Kustom.",
   "BalloonNeedAdmin": "Pemasang berjalan sebagai Administrator (klik untuk memulai ulang UncheckyNg sebagai Admin): ",
   "BalloonBlocked": "Peluncuran diblokir: ",
   "RecheckWarnTitle": "UncheckyNg — Peringatan",

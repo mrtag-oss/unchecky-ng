@@ -60,6 +60,8 @@
   "BalloonWarn": "Otkrivena potencijalno neželjena ponuda: ",
   "BalloonRechecked": "Upozorenje! Poništena ponuda ponovno je označena: ",
   "BalloonCustomReverted": "Upozorenje! Ponovno je odabrana brza/uobičajena instalacija: ",
+  "BalloonClickToUncheck": "Kliknite ovu obavijest da ponovno poništite kvačicu.",
+  "BalloonClickToRestoreCustom": "Kliknite ovu obavijest za povratak na prilagođeno.",
   "BalloonNeedAdmin": "Instalacija radi kao administrator (kliknite za ponovno pokretanje UncheckyNg s pravima): ",
   "BalloonBlocked": "Pokretanje blokirano: ",
   "RecheckWarnTitle": "UncheckyNg — Upozorenje",

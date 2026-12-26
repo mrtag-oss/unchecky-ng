@@ -60,6 +60,8 @@
   "BalloonWarn": "Mahdollisesti ei-toivottu tarjous havaittu: ",
   "BalloonRechecked": "Varoitus! Poistettu tarjous valittiin uudelleen: ",
   "BalloonCustomReverted": "Varoitus! Pika-/oletusasennus valittiin uudelleen: ",
+  "BalloonClickToUncheck": "Poista valinta uudelleen napsauttamalla tätä ilmoitusta.",
+  "BalloonClickToRestoreCustom": "Vaihda takaisin mukautettuun napsauttamalla tätä ilmoitusta.",
   "BalloonNeedAdmin": "Asennusohjelma toimii järjestelmänvalvojana (napsauta käynnistääksesi UncheckyNg korotetusti): ",
   "BalloonBlocked": "Käynnistys estetty: ",
   "RecheckWarnTitle": "UncheckyNg — Varoitus",

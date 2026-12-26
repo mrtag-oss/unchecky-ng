@@ -1174,6 +1174,15 @@ internal static class Program
                 using (var dlg = new OpenFileDialog())
                     dlg.Filter = t.BlocksFileDialogFilter;
 
+                // Validate native Windows warning toast formatting stays within Win32 255-char szInfo limit and preserves click hint
+                var longOfferText = new string('X', 150) + " Super Long Bundled Toolbar Offer";
+                var recheckToast = t.FormatWarningBalloonText(new ScanEvent(DateTimeOffset.Now, "setup", 1, "Setup", longOfferText, ControlAction.WarnRechecked, false, false, "test", ControlKey: "k1"));
+                var revertToast = t.FormatWarningBalloonText(new ScanEvent(DateTimeOffset.Now, "msiexec", 2, "Setup", longOfferText, ControlAction.WarnCustomReverted, false, false, "test", ControlKey: "k2"));
+                AssertTrue(recheckToast.Length <= 255 && recheckToast.EndsWith(t.BalloonClickToUncheck, StringComparison.Ordinal),
+                    $"{info.Code} re-check warning toast fits <=255 chars ({recheckToast.Length}) with click hint intact");
+                AssertTrue(revertToast.Length <= 255 && revertToast.EndsWith(t.BalloonClickToRestoreCustom, StringComparison.Ordinal),
+                    $"{info.Code} custom-revert warning toast fits <=255 chars ({revertToast.Length}) with click hint intact");
+
                 // Validate built-in rule name localization & log event prefix replacement
                 foreach (var r in builtInRules)
                 {
@@ -1253,6 +1262,32 @@ internal static class Program
             AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customDe).Action, "DE Express -> Custom");
             AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customFr).Action, "FR Express -> Custom");
             AssertEq(ControlAction.SelectCustomOption, classifier.ClassifyControl(win, customZh).Action, "ZH Express -> Custom");
+        });
+
+        Test("OfferWarningForm placement anchors beside installer and avoids Windows bottom-right toast zone", () =>
+        {
+            var wa = new Rectangle(0, 0, 1920, 1040);
+            var toastZone = new Rectangle(wa.Right - 420, wa.Bottom - 260, 420, 260);
+            var popupSize = new Size(526, 299);
+
+            // 1. Centered installer (e.g. OpenOffice): popup appears cleanly to the right, clear of both installer and Windows toast zone
+            var centeredInstaller = new Rectangle(700, 320, 520, 400);
+            var p1 = OfferWarningForm.ComputeSafeLocation(centeredInstaller, popupSize, wa, wa, 0);
+            var r1 = new Rectangle(p1, popupSize);
+            AssertFalse(r1.IntersectsWith(centeredInstaller), "Popup does not cover centered installer");
+            AssertFalse(r1.IntersectsWith(toastZone), "Popup beside centered installer stays clear of Windows toast zone");
+
+            // 2. Installer sitting right in bottom-right corner: popup moves left/up and never overlaps Windows toast zone
+            var bottomRightInstaller = new Rectangle(1380, 620, 520, 400);
+            var p2 = OfferWarningForm.ComputeSafeLocation(bottomRightInstaller, popupSize, wa, wa, 0);
+            var r2 = new Rectangle(p2, popupSize);
+            AssertFalse(r2.IntersectsWith(toastZone), "Popup for bottom-right installer avoids Windows toast zone");
+
+            // 3. No installer rect: falls back to top-right corner, completely clear of bottom-right Windows toasts
+            var p3 = OfferWarningForm.ComputeSafeLocation(null, popupSize, wa, wa, 0);
+            var r3 = new Rectangle(p3, popupSize);
+            AssertTrue(r3.Top == 16 && r3.Right == wa.Right - 16, "Fallback places popup at top-right");
+            AssertFalse(r3.IntersectsWith(toastZone), "Top-right fallback avoids Windows toast zone");
         });
 
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");

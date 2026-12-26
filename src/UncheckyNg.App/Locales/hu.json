@@ -60,6 +60,8 @@
   "BalloonWarn": "Potenciálisan nem kívánt ajánlat észlelve: ",
   "BalloonRechecked": "Figyelem! Egy kikapcsolt ajánlat újra be lett jelölve: ",
   "BalloonCustomReverted": "Figyelem! Újra a gyors/szokásos telepítés lett kiválasztva: ",
+  "BalloonClickToUncheck": "Kattintson az értesítésre a pipa ismételt eltávolításához.",
+  "BalloonClickToRestoreCustom": "Kattintson az értesítésre az egyéni telepítés visszaállításához.",
   "BalloonNeedAdmin": "A telepítő rendszergazdaként fut (kattintson az UncheckyNg emelt jogú újraindításához): ",
   "BalloonBlocked": "Indítás blokkolva: ",
   "RecheckWarnTitle": "UncheckyNg — Figyelmeztetés",

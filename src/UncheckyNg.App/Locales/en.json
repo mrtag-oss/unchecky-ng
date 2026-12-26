@@ -60,6 +60,8 @@
   "BalloonWarn": "Potential unwanted offer detected: ",
   "BalloonRechecked": "Warning! Previously unchecked offer was re-checked: ",
   "BalloonCustomReverted": "Warning! Express/Typical install was re-selected: ",
+  "BalloonClickToUncheck": "Click this notification to uncheck it again.",
+  "BalloonClickToRestoreCustom": "Click this notification to switch back to Custom.",
   "BalloonNeedAdmin": "Installer runs as Administrator (click to restart UncheckyNg elevated): ",
   "BalloonBlocked": "Blocked launch: ",
   "RecheckWarnTitle": "UncheckyNg — Warning",

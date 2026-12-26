@@ -60,6 +60,8 @@
   "BalloonWarn": "Mulig uønsket tilbud oppdaget: ",
   "BalloonRechecked": "Advarsel! Fjernet tilbud ble krysset av igjen: ",
   "BalloonCustomReverted": "Advarsel! Hurtig/standardinstallasjon ble valgt igjen: ",
+  "BalloonClickToUncheck": "Klikk på varselet for å fjerne avkryssingen igjen.",
+  "BalloonClickToRestoreCustom": "Klikk på varselet for å bytte tilbake til Egendefinert.",
   "BalloonNeedAdmin": "Installasjonsprogrammet kjører som administrator (klikk for å starte UncheckyNg på nytt som admin): ",
   "BalloonBlocked": "Start blokkert: ",
   "RecheckWarnTitle": "UncheckyNg — Advarsel",

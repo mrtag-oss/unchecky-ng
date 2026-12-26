@@ -60,6 +60,8 @@
   "BalloonWarn": "Olası istenmeyen teklif algılandı: ",
   "BalloonRechecked": "Uyarı! Kaldırılan teklif yeniden işaretlendi: ",
   "BalloonCustomReverted": "Uyarı! Hızlı/standart kurulum yeniden seçildi: ",
+  "BalloonClickToUncheck": "İşareti tekrar kaldırmak için bu bildirime tıklayın.",
+  "BalloonClickToRestoreCustom": "Özel kuruluma geri dönmek için bu bildirime tıklayın.",
   "BalloonNeedAdmin": "Kurulum yönetici olarak çalışıyor (UncheckyNg'yi yönetici olarak yeniden başlatmak için tıklayın): ",
   "BalloonBlocked": "Başlatma engellendi: ",
   "RecheckWarnTitle": "UncheckyNg — Uyarı",
