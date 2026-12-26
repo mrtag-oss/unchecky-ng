@@ -4,7 +4,7 @@
 ; for all 32 UncheckyNg app languages), and clean uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.2"
+  #define MyAppVersion "1.0.3"
 #endif
 
 #define MyAppName "UncheckyNg"
@@ -387,7 +387,7 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-language={code:GetAppLang
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--autostart-enable --quiet"; Tasks: autostart; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--hosts-apply --quiet"; Tasks: hostsblock; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--remove-system-blocks --quiet"; Tasks: cleansysblocks; Flags: runhidden waituntilterminated
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopUncheckyNg"

@@ -40,7 +40,7 @@ public sealed record UninstallResult(string InstallDir, IReadOnlyList<string> Wa
 
 public static class SetupEngine
 {
-    public const string AppVersion = "1.0.2";
+    public const string AppVersion = "1.0.3";
     public const string ProductName = "UncheckyNg";
     public const string PayloadResourceName = "UncheckyNg.Payload.zip";
     private const string UninstallRegistrySubKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\UncheckyNg";

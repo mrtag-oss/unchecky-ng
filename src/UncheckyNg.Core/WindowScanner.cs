@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -30,6 +31,7 @@ public sealed class WindowScanner
     private readonly Dictionary<string, TrackedUncheckedControl> _uncheckedOfferControls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _warnedRecheckedControls = new(StringComparer.Ordinal);
     private readonly Lock _stateLock = new();
+    private static readonly ConcurrentDictionary<int, (string Name, long TickMs)> ProcessNameCache = new();
 
     public WindowScanner(InstallerClassifier classifier)
     {
@@ -175,14 +177,25 @@ public sealed class WindowScanner
         return results;
     }
 
-    public IReadOnlyList<ScanEvent> ScanSingleWindow(nint hwnd, bool dryRun, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    public IReadOnlyList<ScanEvent> ScanSingleWindow(nint hwnd, bool dryRun, IReadOnlyCollection<string>? userExcludedProcesses = null) =>
+        TryScanSingleWindow(hwnd, dryRun, userExcludedProcesses, out _);
+
+    public IReadOnlyList<ScanEvent> TryScanSingleWindow(
+        nint hwnd,
+        bool dryRun,
+        IReadOnlyCollection<string>? userExcludedProcesses,
+        out bool matchedInstaller)
     {
+        matchedInstaller = false;
         var results = new List<ScanEvent>();
         if (!IsWindowVisible(hwnd))
             return results;
 
         GetWindowThreadProcessId(hwnd, out var pidUint);
         var pid = (int)pidUint;
+        if (pid == 0)
+            return results;
+
         var window = new WindowCandidate(
             hwnd,
             pid,
@@ -193,6 +206,7 @@ public sealed class WindowScanner
         if (!_classifier.IsInstallerWindow(window, userExcludedProcesses))
             return results;
 
+        matchedInstaller = true;
         ScanMatchedWindow(window, dryRun, results);
         return results;
     }
@@ -204,8 +218,20 @@ public sealed class WindowScanner
         // Tier 1: Native Win32 buttons/checkboxes/radios (BM_GETCHECK / BM_CLICK).
         var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates) = ScanWin32Controls(window, dryRun, uipiBlocked, results);
 
-        // Tier 2: Windows UI Automation (WPF, Electron, WebView2, WinForms owner-drawn, MSAA/UIA).
-        var handledByUia = ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
+        // Fast-path: when Tier 1 already handled native Win32 buttons and there are zero interactive/container/custom
+        // child windows left (only native Win32 buttons and pure leaf Static/Edit/SysLink labels), skip UIA tree walk.
+        HashSet<nint> handledByUia;
+        if (handledWin32.Count > 0 &&
+            unhandledWin32.Count == 0 &&
+            customOwnerDrawnCheckBoxes.Count == 0)
+        {
+            handledByUia = [];
+        }
+        else
+        {
+            // Tier 2: Windows UI Automation (WPF, Electron, WebView2, WinForms owner-drawn, MSAA/UIA).
+            handledByUia = ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
+        }
 
         // Tier 3: Custom owner-drawn non-UIA checkboxes (e.g. Delphi TACLCheckBox in AIMP, TAxCheckBox, TRzCheckBox).
         ScanCustomOwnerDrawnCheckBoxes(window, dryRun, uipiBlocked, handledWin32, handledByUia, customOwnerDrawnCheckBoxes, labelCandidates, results);
@@ -239,7 +265,8 @@ public sealed class WindowScanner
             {
                 if (IsWindowVisible(child))
                 {
-                    unhandledHwnds.Add(child);
+                    if (!IsPureNonToggleWin32Class(cls))
+                        unhandledHwnds.Add(child);
                     TryCollectLabelCandidate(child, cls, labelCandidates);
                 }
                 continue;
@@ -1109,9 +1136,9 @@ public sealed class WindowScanner
         var lParam = (nint)(((clickY & 0xFFFF) << 16) | (clickX & 0xFFFF));
         PostMessageW(controlHwnd, WM_MOUSEMOVE, 0, lParam);
         PostMessageW(controlHwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
-        Thread.Sleep(25);
+        Thread.Sleep(15);
         PostMessageW(controlHwnd, WM_LBUTTONUP, 0, lParam);
-        Thread.Sleep(75);
+        Thread.Sleep(40);
 
         var after = CustomCheckBoxInspector.CaptureAndAnalyze(controlHwnd, topLevelHwnd);
         if (after.State == VisualCheckState.Unchecked)
@@ -1121,13 +1148,29 @@ public sealed class WindowScanner
         if (after.State == VisualCheckState.Checked)
         {
             SendMessageInt(controlHwnd, BM_CLICK, 0, 0);
-            Thread.Sleep(75);
+            Thread.Sleep(40);
             var afterFallback = CustomCheckBoxInspector.CaptureAndAnalyze(controlHwnd, topLevelHwnd);
             return afterFallback.State == VisualCheckState.Unchecked;
         }
 
         return false;
     }
+
+    private static bool IsPureNonToggleWin32Class(string cls) =>
+        cls.Equals("Static", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("SysLink", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("ScrollBar", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("msctls_progress32", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("ToolTips_class32", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("SysHeader32", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("TNewStaticText", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("TBitmapImage", StringComparison.OrdinalIgnoreCase) ||
+        cls.Equals("TBevel", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains(".STATIC.", StringComparison.OrdinalIgnoreCase) ||
+        cls.Contains(".EDIT.", StringComparison.OrdinalIgnoreCase) ||
+        cls.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) ||
+        cls.StartsWith("RICHEDIT", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsNativeWin32ButtonClass(string cls) =>
         string.Equals(cls, "Button", StringComparison.OrdinalIgnoreCase) ||
@@ -1218,15 +1261,26 @@ public sealed class WindowScanner
 
     private static string TryGetProcessName(int pid)
     {
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            if (!string.IsNullOrWhiteSpace(proc.ProcessName))
-                return proc.ProcessName;
-        }
-        catch { }
+        var nowTick = Environment.TickCount64;
+        if (ProcessNameCache.TryGetValue(pid, out var cached) && nowTick - cached.TickMs < 3000)
+            return cached.Name;
 
-        return ProcessPrivilegeHelper.TryGetProcessImageName(pid);
+        var name = ProcessPrivilegeHelper.TryGetProcessImageName(pid);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                if (!string.IsNullOrWhiteSpace(proc.ProcessName))
+                    name = proc.ProcessName;
+            }
+            catch { }
+        }
+
+        if (ProcessNameCache.Count > 512)
+            ProcessNameCache.Clear();
+        ProcessNameCache[pid] = (name, nowTick);
+        return name;
     }
 
     private static List<nint> EnumerateTopLevelWindows()

@@ -30,10 +30,14 @@ public sealed class MainForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _trayOpenItem;
     private readonly ToolStripMenuItem _trayToggleItem;
+    private readonly ToolStripMenuItem _trayCheckUpdatesItem;
     private readonly ToolStripMenuItem _trayRestartAdminItem;
     private readonly ToolStripMenuItem _trayExitItem;
     private bool _lastBalloonNeedsAdmin;
     private string? _lastBalloonRestoreControlKey;
+    private UpdateReleaseInfo? _lastBalloonUpdateRelease;
+    private readonly CancellationTokenSource _updateCts = new();
+    private bool _checkingUpdates;
 
     private TabControl _tabs = null!;
     private TabPage _tabOverview = null!;
@@ -85,8 +89,11 @@ public sealed class MainForm : Form
     private CheckBox _chkWarnOnRecheck = null!;
     private CheckBox _chkStartMinimized = null!;
     private CheckBox _chkStartWithWindows = null!;
+    private CheckBox _chkAutoCheckUpdates = null!;
     private Label _lblInterval = null!;
     private Label _lblLanguage = null!;
+    private Label _lblVersionInfo = null!;
+    private Button _btnCheckUpdates = null!;
     private Label _lblExclusions = null!;
     private NumericUpDown _numInterval = null!;
     private ComboBox _cmbLang = null!;
@@ -109,12 +116,13 @@ public sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         _trayOpenItem = new ToolStripMenuItem(_t.TrayOpen, null, (_, _) => ShowAndActivate());
         _trayToggleItem = new ToolStripMenuItem(_settings.ProtectionEnabled ? _t.BtnPause : _t.BtnResume, null, (_, _) => ToggleProtection());
+        _trayCheckUpdatesItem = new ToolStripMenuItem(_t.TrayCheckUpdates, null, async (_, _) => await CheckForUpdatesManualAsync());
         _trayRestartAdminItem = new ToolStripMenuItem(_t.TrayRestartAdmin, null, (_, _) => RestartAsAdministrator())
         {
             Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated
         };
         _trayExitItem = new ToolStripMenuItem(_t.TrayExit, null, (_, _) => ExitApp());
-        menu.Items.AddRange([_trayOpenItem, _trayToggleItem, _trayRestartAdminItem, new ToolStripSeparator(), _trayExitItem]);
+        menu.Items.AddRange([_trayOpenItem, _trayToggleItem, _trayCheckUpdatesItem, _trayRestartAdminItem, new ToolStripSeparator(), _trayExitItem]);
 
         _trayIcon = new NotifyIcon
         {
@@ -129,6 +137,7 @@ public sealed class MainForm : Form
         {
             _lastBalloonNeedsAdmin = false;
             _lastBalloonRestoreControlKey = null;
+            _lastBalloonUpdateRelease = null;
         };
 
         _suppressInitialShow = forceMinimized || _settings.StartMinimized;
@@ -152,6 +161,9 @@ public sealed class MainForm : Form
         // Auto-repair legacy elevated scheduled task if it has broken battery/72h defaults.
         var currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
         _ = Task.Run(() => StartupManager.EnsureElevatedTaskHealthy(currentExe));
+
+        if (_settings.AutoCheckUpdates)
+            _ = RunStartupUpdateCheckAsync();
     }
 
     private void BuildUi()
@@ -433,11 +445,11 @@ public sealed class MainForm : Form
 
     private TabPage BuildSettingsTab()
     {
-        var page = new TabPage(_t.TabSettings) { Padding = new Padding(16) };
+        var page = new TabPage(_t.TabSettings) { Padding = new Padding(16), AutoScroll = true };
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             ColumnCount = 1,
             AutoSize = true
         };
@@ -447,21 +459,22 @@ public sealed class MainForm : Form
         _chkWarnOnRecheck = new CheckBox { Text = _t.ChkWarnOnRecheck, AutoSize = true, Checked = _settings.WarnOnRecheck };
         _chkStartMinimized = new CheckBox { Text = _t.ChkStartMinimized, AutoSize = true, Checked = _settings.StartMinimized };
         _chkStartWithWindows = new CheckBox { Text = _t.ChkStartWithWindows, AutoSize = true, Checked = StartupManager.IsEnabled() };
+        _chkAutoCheckUpdates = new CheckBox { Text = _t.ChkAutoCheckUpdates, AutoSize = true, Checked = _settings.AutoCheckUpdates };
 
         var intervalPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 4) };
         _lblInterval = new Label { Text = _t.LblInterval, AutoSize = true, Padding = new Padding(0, 4, 8, 0) };
         intervalPanel.Controls.Add(_lblInterval);
         _numInterval = new NumericUpDown
         {
-            Minimum = 250,
+            Minimum = 100,
             Maximum = 5000,
             Increment = 50,
-            Value = Math.Clamp(_settings.ScanIntervalMs, 250, 5000),
+            Value = Math.Clamp(_settings.ScanIntervalMs, 100, 5000),
             Width = 90
         };
         intervalPanel.Controls.Add(_numInterval);
 
-        var langPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 4, 0, 8) };
+        var langPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 4, 0, 4) };
         _lblLanguage = new Label { Text = _t.LblLanguage, AutoSize = true, Padding = new Padding(0, 4, 8, 0) };
         langPanel.Controls.Add(_lblLanguage);
         _cmbLang = new ComboBox
@@ -475,18 +488,30 @@ public sealed class MainForm : Form
         SelectLanguageInCombo(_settings.Language);
         langPanel.Controls.Add(_cmbLang);
 
-        _lblExclusions = new Label { Text = _t.LblExclusions, AutoSize = true, Padding = new Padding(0, 6, 0, 4) };
+        var updatePanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 4, 0, 6) };
+        _lblVersionInfo = new Label
+        {
+            Text = FormatCurrentVersionLabel(),
+            AutoSize = true,
+            Padding = new Padding(0, 7, 10, 0)
+        };
+        _btnCheckUpdates = CreateAutoButton(_t.BtnCheckUpdates);
+        _btnCheckUpdates.Click += async (_, _) => await CheckForUpdatesManualAsync();
+        updatePanel.Controls.Add(_lblVersionInfo);
+        updatePanel.Controls.Add(_btnCheckUpdates);
+
+        _lblExclusions = new Label { Text = _t.LblExclusions, AutoSize = true, Padding = new Padding(0, 4, 0, 4) };
         _txtExclusions = new TextBox
         {
             Multiline = true,
             Width = 420,
-            Height = 140,
+            Height = 110,
             ScrollBars = ScrollBars.Vertical,
             Text = string.Join(Environment.NewLine, _settings.UserExcludedProcesses)
         };
 
         _btnSaveSettings = CreateAutoButton(_t.BtnSaveSettings);
-        _btnSaveSettings.Margin = new Padding(0, 12, 0, 0);
+        _btnSaveSettings.Margin = new Padding(0, 10, 0, 0);
         _btnSaveSettings.Click += (_, _) => SaveSettings();
 
         layout.Controls.AddRange([
@@ -495,8 +520,10 @@ public sealed class MainForm : Form
             _chkWarnOnRecheck,
             _chkStartMinimized,
             _chkStartWithWindows,
+            _chkAutoCheckUpdates,
             intervalPanel,
             langPanel,
+            updatePanel,
             _lblExclusions,
             _txtExclusions,
             _btnSaveSettings
@@ -546,6 +573,7 @@ public sealed class MainForm : Form
                 {
                     _lastBalloonNeedsAdmin = false;
                     _lastBalloonRestoreControlKey = ev.ControlKey;
+                    _lastBalloonUpdateRelease = null;
                     var title = _t.RecheckWarnTitle.Length <= 63 ? _t.RecheckWarnTitle : _t.BalloonTitle;
                     _trayIcon.ShowBalloonTip(7000, title, _t.FormatWarningBalloonText(ev), ToolTipIcon.Warning);
                 }
@@ -556,6 +584,7 @@ public sealed class MainForm : Form
             {
                 _lastBalloonNeedsAdmin = ev.RequiresElevation;
                 _lastBalloonRestoreControlKey = null;
+                _lastBalloonUpdateRelease = null;
                 var controlText = _t.FormatEventControlText(ev);
                 var text = ev.RequiresElevation
                     ? $"{_t.BalloonNeedAdmin}{ev.ProcessName}"
@@ -579,6 +608,17 @@ public sealed class MainForm : Form
 
     private void OnBalloonTipClicked()
     {
+        if (_lastBalloonUpdateRelease is not null)
+        {
+            var release = _lastBalloonUpdateRelease;
+            _lastBalloonUpdateRelease = null;
+            _lastBalloonNeedsAdmin = false;
+            _lastBalloonRestoreControlKey = null;
+            ShowAndActivate();
+            ShowUpdateDialogAndInstall(release);
+            return;
+        }
+
         if (_lastBalloonNeedsAdmin && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
         {
             _lastBalloonNeedsAdmin = false;
@@ -954,6 +994,7 @@ public sealed class MainForm : Form
         _settings.ShowNotifications = _chkNotifications.Checked;
         _settings.WarnOnRecheck = _chkWarnOnRecheck.Checked;
         _settings.StartMinimized = _chkStartMinimized.Checked;
+        _settings.AutoCheckUpdates = _chkAutoCheckUpdates.Checked;
         _settings.ScanIntervalMs = (int)_numInterval.Value;
         _settings.Language = newLang;
         _settings.UserExcludedProcesses = _txtExclusions.Lines
@@ -1010,6 +1051,7 @@ public sealed class MainForm : Form
         Text = _t.AppTitle;
 
         _trayOpenItem.Text = _t.TrayOpen;
+        _trayCheckUpdatesItem.Text = _t.TrayCheckUpdates;
         _trayRestartAdminItem.Text = _t.TrayRestartAdmin;
         _trayExitItem.Text = _t.TrayExit;
 
@@ -1053,8 +1095,11 @@ public sealed class MainForm : Form
         _chkWarnOnRecheck.Text = _t.ChkWarnOnRecheck;
         _chkStartMinimized.Text = _t.ChkStartMinimized;
         _chkStartWithWindows.Text = _t.ChkStartWithWindows;
+        _chkAutoCheckUpdates.Text = _t.ChkAutoCheckUpdates;
         _lblInterval.Text = _t.LblInterval;
         _lblLanguage.Text = _t.LblLanguage;
+        _lblVersionInfo.Text = FormatCurrentVersionLabel();
+        _btnCheckUpdates.Text = _checkingUpdates ? _t.UpdateChecking : _t.BtnCheckUpdates;
         _lblExclusions.Text = _t.LblExclusions;
         _btnSaveSettings.Text = _t.BtnSaveSettings;
 
@@ -1175,6 +1220,123 @@ public sealed class MainForm : Form
         }
     }
 
+    private string FormatCurrentVersionLabel()
+    {
+        var current = UpdateChecker.FormatVersion(UpdateChecker.GetCurrentAppVersion(typeof(MainForm).Assembly));
+        return string.Format(_t.LblVersionFormat, current);
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), _updateCts.Token).ConfigureAwait(false);
+            if (_allowExit || IsDisposed || !_settings.AutoCheckUpdates)
+                return;
+
+            var current = UpdateChecker.GetCurrentAppVersion(typeof(MainForm).Assembly);
+            var result = await UpdateChecker.CheckForUpdatesAsync(current, ct: _updateCts.Token).ConfigureAwait(false);
+            if (!result.Success || result.Release is not { IsUpdateAvailable: true } release)
+                return;
+
+            if (_allowExit || IsDisposed || !IsHandleCreated)
+                return;
+
+            BeginInvoke(() =>
+            {
+                if (_allowExit || IsDisposed)
+                    return;
+
+                _lastBalloonNeedsAdmin = false;
+                _lastBalloonRestoreControlKey = null;
+                _lastBalloonUpdateRelease = release;
+                _trayIcon.ShowBalloonTip(8000, _t.BalloonTitle, _t.FormatUpdateBalloonText(release), ToolTipIcon.Info);
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private async Task CheckForUpdatesManualAsync()
+    {
+        if (_checkingUpdates || _allowExit || IsDisposed)
+            return;
+
+        _checkingUpdates = true;
+        _btnCheckUpdates.Enabled = false;
+        _trayCheckUpdatesItem.Enabled = false;
+        _btnCheckUpdates.Text = _t.UpdateChecking;
+
+        try
+        {
+            var current = UpdateChecker.GetCurrentAppVersion(typeof(MainForm).Assembly);
+            var result = await UpdateChecker.CheckForUpdatesAsync(current, ct: _updateCts.Token);
+            if (IsDisposed || _allowExit)
+                return;
+
+            if (!result.Success || result.Release is null)
+            {
+                ShowAndActivate();
+                MessageBox.Show(
+                    this,
+                    string.Format(_t.UpdateCheckFailedFormat, result.ErrorMessage ?? "Unknown error"),
+                    _t.AppTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (!result.Release.IsUpdateAvailable)
+            {
+                ShowAndActivate();
+                MessageBox.Show(
+                    this,
+                    string.Format(_t.UpdateUpToDateFormat, UpdateChecker.FormatVersion(current)),
+                    _t.AppTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            ShowAndActivate();
+            ShowUpdateDialogAndInstall(result.Release);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _checkingUpdates = false;
+            if (!IsDisposed)
+            {
+                _btnCheckUpdates.Enabled = true;
+                _trayCheckUpdatesItem.Enabled = true;
+                _btnCheckUpdates.Text = _t.BtnCheckUpdates;
+            }
+        }
+    }
+
+    private void ShowUpdateDialogAndInstall(UpdateReleaseInfo release)
+    {
+        if (IsDisposed || _allowExit)
+            return;
+
+        using var dlg = new UpdateDialog(release, _t, _settings.Language);
+        if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(dlg.VerifiedInstallerPath))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(dlg.VerifiedInstallerPath)
+            {
+                UseShellExecute = true
+            });
+            ExitApp();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
     private void ExitApp()
     {
         _allowExit = true;
@@ -1192,10 +1354,21 @@ public sealed class MainForm : Form
             return;
         }
 
+        try { _updateCts.Cancel(); } catch { }
         StopTrayReadinessWatch();
         _engine.Dispose();
         _trayIcon.Dispose();
         base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _updateCts.Cancel(); } catch { }
+            _updateCts.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

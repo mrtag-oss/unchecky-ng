@@ -8,7 +8,12 @@ When UncheckyNg qualifies for free OSS code signing (such as SignPath Foundation
 
 ## Privacy Policy
 
-UncheckyNg does not collect, store remotely, or transfer any personal data, telemetry, or system information to any networked systems unless explicitly initiated by the user or administrator operating it (for example, downloading the official Microsoft .NET 10 Desktop Runtime during installation when it is not already installed on the machine). All activity logs, rules, and settings remain strictly local in `%LocalAppData%\UncheckyNg`.
+UncheckyNg does not collect, store remotely, or transfer any personal data, telemetry, or system information. Optional network connections are strictly limited to:
+
+1. **GitHub Releases update checks** — reading `https://api.github.com/repos/mrtag-oss/unchecky-ng/releases/latest` (configurable in Settings via "Automatically check for updates on startup" or triggered manually via "Check for updates") and, only when explicitly approved by the user, downloading `UncheckyNg_Setup.exe` and `SHA256SUMS.txt` from official GitHub Releases to verify the SHA-256 checksum locally before launching the installer. No user identifiers, machine IDs, cookies, or telemetry headers are sent.
+2. **`.NET 10 Desktop Runtime` setup** — downloading the official Microsoft `.NET 10 Desktop Runtime (x64)` during installation if it is not already installed on the machine.
+
+All activity logs, rules, and settings remain strictly local in `%LocalAppData%\UncheckyNg`.
 
 ## Build Provenance & Signing Process
 

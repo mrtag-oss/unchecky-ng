@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -427,6 +428,16 @@ internal static class Program
             const string legacyJson = """{"Timestamp":"2026-12-20T12:00:00+00:00","ProcessName":"setup","ProcessId":42,"WindowTitle":"Setup","ControlText":"Offer","Action":1,"Applied":true,"DryRun":false,"Reason":"legacy"}""";
             var parsed = JsonSerializer.Deserialize<ScanEvent>(legacyJson);
             AssertTrue(parsed is not null && !parsed.RequiresElevation && parsed.Applied, "Legacy ScanEvent deserializes cleanly");
+
+            // Verify compiled UncheckyNg.exe embeds the requireAdministrator UAC manifest
+            var appExe = Path.Combine(AppContext.BaseDirectory, "UncheckyNg.exe");
+            if (File.Exists(appExe))
+            {
+                var exeBytes = File.ReadAllBytes(appExe);
+                var ascii = System.Text.Encoding.UTF8.GetString(exeBytes);
+                AssertTrue(ascii.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal),
+                    "UncheckyNg.exe embeds requireAdministrator UAC manifest");
+            }
         });
 
         Test("Radio button Express -> Custom selection", () =>
@@ -1169,6 +1180,20 @@ internal static class Program
                 _ = string.Format(t.ScanDoneFormat, 3);
                 _ = string.Format(t.BlocksSysFoundHeader, 2);
                 _ = string.Format(t.BlocksSysDoneFormat, 2, 0);
+                _ = string.Format(t.LblVersionFormat, "1.0.3");
+                _ = string.Format(t.UpdateUpToDateFormat, "1.0.3");
+                _ = string.Format(t.UpdateCheckFailedFormat, "HTTP 503");
+                _ = string.Format(t.UpdateBalloonFormat, "1.0.4", "1.0.3");
+                _ = string.Format(t.UpdateAvailableHeaderFormat, "1.0.4", "1.0.3");
+                _ = string.Format(t.UpdateAvailableBodyFormat, "UncheckyNg_Setup.exe", "2.8 MB");
+                _ = string.Format(t.UpdateStatusDownloadingInstallerFormat, "50% (1.4 / 2.8 MB)");
+                _ = string.Format(t.UpdateChecksumMismatchFormat, "AAA", "BBB");
+                _ = string.Format(t.UpdateDownloadFailedFormat, "Timeout");
+
+                var updateToast = t.FormatUpdateBalloonText(new UpdateReleaseInfo(
+                    "v1.0.4", new Version(1, 0, 4, 0), new Version(1, 0, 3, 0), true,
+                    UpdateChecker.ReleasesPageUrl, UpdateChecker.DefaultInstallerAssetName, null, 0, null, ""));
+                AssertTrue(updateToast.Length <= 255, $"{info.Code} update toast fits <=255 chars ({updateToast.Length})");
 
                 // Validate WinForms OpenFileDialog filter syntax
                 using (var dlg = new OpenFileDialog())
@@ -1290,13 +1315,284 @@ internal static class Program
             AssertFalse(r3.IntersectsWith(toastZone), "Top-right fallback avoids Windows toast zone");
         });
 
+        Test("WinEventTrigger reacts to new installer page and re-check far faster than 5000ms polling interval", () =>
+        {
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNg.Tests");
+            var testScanner = new WindowScanner(new InstallerClassifier(testRules));
+            var tmpLog = Path.Combine(Path.GetTempPath(), $"UncheckyNgWinEvt_{Guid.NewGuid():N}.jsonl");
+            var settings = new AppSettings
+            {
+                ProtectionEnabled = true,
+                DryRun = false,
+                ScanIntervalMs = 5000 // Polling timer intentionally slow (5s) — only WinEventTrigger can react quickly
+            };
+
+            var observed = new List<ScanEvent>();
+            var observedLock = new object();
+            using var engine = new WatchEngine(
+                testScanner,
+                new ActivityLog(tmpLog),
+                () => settings,
+                blocker: null,
+                enableWinEventTrigger: true,
+                includeOwnProcessInWinEvents: true);
+            engine.EventDetected += ev => { lock (observedLock) observed.Add(ev); };
+
+            try
+            {
+                engine.Start();
+                // Wait briefly so the initial startup ScanOnce completes before opening the test installer.
+                Thread.Sleep(150);
+
+                using var form = new Form
+                {
+                    Text = "FastTest Setup Wizard",
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(120, 120),
+                    Size = new Size(420, 180),
+                    ShowInTaskbar = false,
+                    Opacity = 0.01
+                };
+                var cbOffer = new CheckBox { Text = "Install optional Search Toolbar", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(12, 12), Width = 360 };
+                var rbExpress = new RadioButton { Text = "Express install (recommended)", Checked = true, FlatStyle = FlatStyle.System, Location = new Point(12, 46), Width = 360 };
+                var rbCustom = new RadioButton { Text = "Custom install", Checked = false, FlatStyle = FlatStyle.System, Location = new Point(12, 74), Width = 360 };
+                form.Controls.AddRange([cbOffer, rbExpress, rbCustom]);
+
+                var swOpen = System.Diagnostics.Stopwatch.StartNew();
+                form.Show();
+                var openDeadline = DateTime.UtcNow.AddSeconds(2.5);
+                while ((cbOffer.Checked || !rbCustom.Checked) && DateTime.UtcNow < openDeadline)
+                {
+                    Application.DoEvents();
+                    MsgWaitForMultipleObjects(0, 0, false, 10, QS_ALLINPUT);
+                }
+                swOpen.Stop();
+                AssertFalse(cbOffer.Checked, $"WinEventTrigger unchecked offer rapidly ({swOpen.ElapsedMilliseconds}ms)");
+                AssertTrue(rbCustom.Checked, $"WinEventTrigger switched to Custom rapidly ({swOpen.ElapsedMilliseconds}ms)");
+                AssertTrue(swOpen.ElapsedMilliseconds < 2500, $"Initial reaction ({swOpen.ElapsedMilliseconds}ms) beat 5000ms poll timer");
+
+                // Now simulate user re-checking the offer — EVENT_OBJECT_STATECHANGE should emit WarnRechecked rapidly
+                var swRecheck = System.Diagnostics.Stopwatch.StartNew();
+                cbOffer.Checked = true;
+                var recheckDeadline = DateTime.UtcNow.AddSeconds(2.5);
+                bool gotRecheckWarn = false;
+                while (!gotRecheckWarn && DateTime.UtcNow < recheckDeadline)
+                {
+                    Application.DoEvents();
+                    lock (observedLock)
+                        gotRecheckWarn = observed.Any(e => e.Action == ControlAction.WarnRechecked);
+                    if (!gotRecheckWarn)
+                        MsgWaitForMultipleObjects(0, 0, false, 10, QS_ALLINPUT);
+                }
+                swRecheck.Stop();
+                AssertTrue(gotRecheckWarn, $"WinEventTrigger detected re-check rapidly ({swRecheck.ElapsedMilliseconds}ms)");
+                Console.WriteLine($"    [INFO] Measured WinEventTrigger latency: open+uncheck={swOpen.ElapsedMilliseconds}ms, recheck-warn={swRecheck.ElapsedMilliseconds}ms");
+                form.Close();
+            }
+            finally
+            {
+                engine.StopAsync().GetAwaiter().GetResult();
+                try { if (File.Exists(tmpLog)) File.Delete(tmpLog); } catch { }
+            }
+        });
+
+        Test("UncheckyNg.exe embeds requireAdministrator UAC manifest and Inno postinstall uses runascurrentuser", () =>
+        {
+            var repoRoot = FindRepoRoot();
+            AssertTrue(!string.IsNullOrEmpty(repoRoot), "Located repository root");
+
+            var manifestPath = Path.Combine(repoRoot!, "src", "UncheckyNg.App", "app.manifest");
+            AssertTrue(File.Exists(manifestPath), "src/UncheckyNg.App/app.manifest exists");
+            var manifestXml = File.ReadAllText(manifestPath);
+            AssertTrue(manifestXml.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal), "app.manifest requests requireAdministrator");
+
+            var builtAppExe = Path.Combine(AppContext.BaseDirectory, "UncheckyNg.exe");
+            if (!File.Exists(builtAppExe))
+            {
+                var configDir = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))?.Parent?.Name ?? "Release";
+                builtAppExe = Path.Combine(repoRoot!, "src", "UncheckyNg.App", "bin", configDir, "net10.0-windows", "UncheckyNg.exe");
+            }
+            AssertTrue(File.Exists(builtAppExe), $"Built UncheckyNg.exe exists ({builtAppExe})");
+            var exeText = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(builtAppExe));
+            AssertTrue(exeText.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal), "Built UncheckyNg.exe embeds requireAdministrator manifest");
+
+            var issPath = Path.Combine(repoRoot!, "installer", "UncheckyNg.iss");
+            AssertTrue(File.Exists(issPath), "installer/UncheckyNg.iss exists");
+            var postInstallLines = File.ReadAllLines(issPath)
+                .Where(l => l.Contains("postinstall", StringComparison.OrdinalIgnoreCase) && !l.TrimStart().StartsWith(';'))
+                .ToList();
+            AssertTrue(postInstallLines.Count > 0, "Inno Setup script has postinstall launch entry");
+            foreach (var line in postInstallLines)
+                AssertTrue(line.Contains("runascurrentuser", StringComparison.OrdinalIgnoreCase), $"Inno postinstall entry must include runascurrentuser to avoid Win32 error 740: {line}");
+        });
+
+        Test("UpdateChecker parses GitHub Releases JSON, validates trusted URLs, verifies SHA-256, and rejects tampered downloads", () =>
+        {
+            AssertTrue(UpdateChecker.TryParseVersion("v1.0.3", out var v103), "Parse v1.0.3");
+            AssertTrue(UpdateChecker.TryParseVersion("1.0.2+abc123", out var v102), "Parse 1.0.2+abc123");
+            AssertTrue(UpdateChecker.TryParseVersion("1.0.2.0", out var v102Full), "Parse 1.0.2.0");
+            AssertTrue(UpdateChecker.IsNewerVersion(v102, v103), "1.0.3 > 1.0.2");
+            AssertFalse(UpdateChecker.IsNewerVersion(v102, v102Full), "1.0.2 == 1.0.2.0");
+            AssertFalse(UpdateChecker.IsNewerVersion(v103, v102), "1.0.2 is not newer than 1.0.3");
+
+            AssertTrue(UpdateChecker.IsTrustedAssetUrl("https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNg_Setup.exe"), "Official GitHub asset HTTPS URL allowed");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("http://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNg_Setup.exe"), "Plain HTTP asset URL rejected");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://github.com/attacker/unchecky-ng/releases/download/v1.0.3/UncheckyNg_Setup.exe"), "Foreign repo URL rejected");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://evil.example/UncheckyNg_Setup.exe"), "Untrusted host rejected");
+
+            var samplePayload = System.Text.Encoding.UTF8.GetBytes("MZ_FAKE_INNO_SETUP_BINARY_PAYLOAD_1234567890");
+            var sampleSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(samplePayload));
+            var sampleShaLower = sampleSha.ToLowerInvariant();
+
+            AssertTrue(UpdateChecker.TryParseExpectedSha256($"\uFEFF{sampleShaLower}  UncheckyNg_Setup.exe\r\n", "UncheckyNg_Setup.exe", out var parsedSha), "Parse standard two-space SHA256SUMS.txt with BOM");
+            AssertEq(sampleSha, parsedSha, "Parsed SHA-256 normalized to uppercase");
+            AssertTrue(UpdateChecker.TryParseExpectedSha256($"{sampleSha} *release/UncheckyNg_Setup.exe", "UncheckyNg_Setup.exe", out var parsedBinarySha), "Parse binary-mode *path SHA256SUMS.txt");
+            AssertEq(sampleSha, parsedBinarySha, "Binary-mode SHA-256 matches");
+            AssertFalse(UpdateChecker.TryParseExpectedSha256("deadbeef  UncheckyNg_Setup.exe", "UncheckyNg_Setup.exe", out _), "Short invalid hash rejected");
+
+            var installerUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNg_Setup.exe";
+            var checksumsUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/SHA256SUMS.txt";
+            var releaseJson = $$"""
+            {
+              "tag_name": "v1.0.3",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/mrtag-oss/unchecky-ng/releases/tag/v1.0.3",
+              "body": "Speedup + UAC + auto-updater",
+              "assets": [
+                { "name": "UncheckyNg_Setup.exe", "size": {{samplePayload.Length}}, "browser_download_url": "{{installerUrl}}" },
+                { "name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "{{checksumsUrl}}" }
+              ]
+            }
+            """;
+
+            var parsed = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 2, 0));
+            AssertTrue(parsed.Success && parsed.Release is not null, "Valid release JSON parsed");
+            AssertTrue(parsed.Release!.IsUpdateAvailable, "v1.0.3 is newer than 1.0.2");
+            AssertEq(installerUrl, parsed.Release.InstallerDownloadUrl ?? "", "Installer URL extracted");
+            AssertEq(checksumsUrl, parsed.Release.ChecksumsDownloadUrl ?? "", "SHA256SUMS.txt URL extracted");
+
+            var sameVer = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 3, 0));
+            AssertTrue(sameVer.Success && !sameVer.Release!.IsUpdateAvailable, "v1.0.3 is up to date when running 1.0.3");
+
+            var draftRes = UpdateChecker.ParseLatestReleaseJson("""{"tag_name":"v1.0.4","draft":true,"prerelease":false}""", new Version(1, 0, 2, 0));
+            AssertFalse(draftRes.Success, "Draft releases rejected");
+
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"UncheckyNgUpdateTest_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                // 1. Valid download + exact SHA-256 match
+                var stages = new List<UpdateDownloadStage>();
+                using (var okClient = new HttpClient(new MockUpdateHttpHandler(
+                    $"{sampleSha}  UncheckyNg_Setup.exe\r\n",
+                    samplePayload,
+                    new Uri("https://objects.githubusercontent.com/github-production-release-asset/test"))))
+                {
+                    var res = UpdateChecker.DownloadAndVerifyUpdateAsync(
+                        parsed.Release,
+                        progress: new SyncProgress<UpdateDownloadProgress>(p => stages.Add(p.Stage)),
+                        destinationDir: tmpDir,
+                        httpClient: okClient).GetAwaiter().GetResult();
+
+                    AssertTrue(res.Success, $"Verified download succeeded ({res.ErrorMessage})");
+                    AssertFalse(res.ChecksumMismatch, "No checksum mismatch on valid file");
+                    AssertEq(sampleSha, res.ActualSha256 ?? "", "Actual SHA-256 matches expected");
+                    AssertTrue(!string.IsNullOrEmpty(res.InstallerPath) && File.Exists(res.InstallerPath), "Verified installer saved to disk");
+                    AssertTrue(stages.Contains(UpdateDownloadStage.DownloadingChecksums), "Reported checksum download stage");
+                    AssertTrue(stages.Contains(UpdateDownloadStage.DownloadingInstaller), "Reported installer download stage");
+                    AssertTrue(stages.Contains(UpdateDownloadStage.VerifyingSha256), "Reported SHA-256 verification stage");
+                    AssertTrue(stages.Contains(UpdateDownloadStage.Completed), "Reported completion stage");
+                    File.Delete(res.InstallerPath!);
+                }
+
+                // 2. Tampered download -> SHA-256 mismatch -> file immediately deleted
+                var tamperedPayload = System.Text.Encoding.UTF8.GetBytes("MZ_TAMPERED_PAYLOAD_DO_NOT_RUN");
+                using (var badClient = new HttpClient(new MockUpdateHttpHandler(
+                    $"{sampleSha}  UncheckyNg_Setup.exe\r\n",
+                    tamperedPayload,
+                    new Uri("https://objects.githubusercontent.com/github-production-release-asset/test"))))
+                {
+                    var badRes = UpdateChecker.DownloadAndVerifyUpdateAsync(
+                        parsed.Release,
+                        destinationDir: tmpDir,
+                        httpClient: badClient).GetAwaiter().GetResult();
+
+                    AssertFalse(badRes.Success, "Tampered download rejected");
+                    AssertTrue(badRes.ChecksumMismatch, "ChecksumMismatch flag set on tampered file");
+                    AssertEq(0, Directory.GetFiles(tmpDir).Length, "No unverified or .part files left on disk after SHA-256 mismatch");
+                }
+
+                // 3. Missing SHA256SUMS.txt asset -> refused
+                var noChecksumRelease = parsed.Release with { ChecksumsDownloadUrl = null };
+                var noChecksumRes = UpdateChecker.DownloadAndVerifyUpdateAsync(noChecksumRelease, destinationDir: tmpDir).GetAwaiter().GetResult();
+                AssertFalse(noChecksumRes.Success, "Refuses to download installer when SHA256SUMS.txt is absent");
+
+                // 4. Untrusted redirect target -> refused
+                using (var evilRedirectClient = new HttpClient(new MockUpdateHttpHandler(
+                    $"{sampleSha}  UncheckyNg_Setup.exe\r\n",
+                    samplePayload,
+                    new Uri("https://evil.example/UncheckyNg_Setup.exe"))))
+                {
+                    var evilRes = UpdateChecker.DownloadAndVerifyUpdateAsync(
+                        parsed.Release,
+                        destinationDir: tmpDir,
+                        httpClient: evilRedirectClient).GetAwaiter().GetResult();
+                    AssertFalse(evilRes.Success, "Untrusted redirect host rejected");
+                    AssertEq(0, Directory.GetFiles(tmpDir).Length, "No file written on untrusted redirect");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static string? FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "UncheckyNg.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        return null;
     }
 
     private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);
+    }
+
+    private sealed class MockUpdateHttpHandler(string checksumsBody, byte[] installerBytes, Uri finalInstallerUri) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri?.AbsoluteUri ?? string.Empty;
+            if (url.EndsWith("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                var resp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(checksumsBody, System.Text.Encoding.UTF8, "text/plain"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, request.RequestUri)
+                };
+                return Task.FromResult(resp);
+            }
+
+            var binResp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(installerBytes),
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, finalInstallerUri)
+            };
+            binResp.Content.Headers.ContentLength = installerBytes.Length;
+            return Task.FromResult(binResp);
+        }
     }
 
     private sealed class HiddenStartupTestForm : Form

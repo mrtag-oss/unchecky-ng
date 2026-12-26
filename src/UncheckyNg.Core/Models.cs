@@ -204,6 +204,7 @@ public sealed class AppSettings
     public bool WarnOnRecheck { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
+    public bool AutoCheckUpdates { get; set; } = true;
     public int ScanIntervalMs { get; set; } = 600;
     public string Language { get; set; } = GetDefaultLanguage();
     public List<string> UserExcludedProcesses { get; set; } = [];
