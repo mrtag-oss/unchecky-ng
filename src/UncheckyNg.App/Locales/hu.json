@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "SHA-256 ellenőrző összeg vizsgálata...",
   "UpdateStatusVerifiedLaunching": "SHA-256 hitelesítve! Telepítő indítása...",
   "UpdateChecksumMismatchFormat": "Biztonsági ellenőrzés sikertelen! Az SHA-256 nem egyezik — a letöltött fájl törölve lett.\r\n\r\nElvárt: {0}\r\nTényleges: {1}",
-  "UpdateDownloadFailedFormat": "A frissítés letöltése sikertelen:\r\n{0}"
+  "UpdateDownloadFailedFormat": "A frissítés letöltése sikertelen:\r\n{0}",
+  "ChkRunAsAdmin": "Rendszergazdai jogosultság (UAC) kérése alapértelmezés szerint"
 }

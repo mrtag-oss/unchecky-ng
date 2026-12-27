@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Provjera SHA-256 kontrolnog zbroja...",
   "UpdateStatusVerifiedLaunching": "SHA-256 potvrđen! Pokretanje instalacije...",
   "UpdateChecksumMismatchFormat": "Sigurnosna provjera nije uspjela! SHA-256 se ne podudara — preuzeta datoteka je obrisana.\r\n\r\nOčekivano: {0}\r\nDobiveno: {1}",
-  "UpdateDownloadFailedFormat": "Preuzimanje ažuriranja nije uspjelo:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Preuzimanje ažuriranja nije uspjelo:\r\n{0}",
+  "ChkRunAsAdmin": "Zatraži administratorske ovlasti (UAC) prema zadanim postavkama"
 }

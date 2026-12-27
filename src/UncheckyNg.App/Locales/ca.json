@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verificant la suma SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verificada! Iniciant l'instal·lador...",
   "UpdateChecksumMismatchFormat": "Ha fallat la comprovació de seguretat! La suma SHA-256 no coincideix — el fitxer baixat s'ha eliminat.\r\n\r\nEsperada: {0}\r\nActual: {1}",
-  "UpdateDownloadFailedFormat": "Ha fallat la baixada de l'actualització:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Ha fallat la baixada de l'actualització:\r\n{0}",
+  "ChkRunAsAdmin": "Sol·licita privilegis d'administrador (UAC) per defecte"
 }

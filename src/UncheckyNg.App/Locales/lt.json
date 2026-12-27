@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Tikrinama SHA-256 kontrolinė suma...",
   "UpdateStatusVerifiedLaunching": "SHA-256 patvirtinta! Paleidžiama diegimo programa...",
   "UpdateChecksumMismatchFormat": "Saugumo patikra nepavyko! SHA-256 kontrolinė suma nesutampa — atsisiųstas failas ištrintas.\r\n\r\nTikėtasi: {0}\r\nGauta: {1}",
-  "UpdateDownloadFailedFormat": "Nepavyko atsisiųsti atnaujinimo:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Nepavyko atsisiųsti atnaujinimo:\r\n{0}",
+  "ChkRunAsAdmin": "Pagal numatytuosius nustatymus prašyti administratoriaus teisių (UAC)"
 }

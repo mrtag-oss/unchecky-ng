@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Vérification de la somme SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 vérifiée ! Lancement de l'installeur...",
   "UpdateChecksumMismatchFormat": "Échec de la vérification de sécurité ! La somme SHA-256 ne correspond pas — le fichier téléchargé a été supprimé.\r\n\r\nAttendue : {0}\r\nObtenue : {1}",
-  "UpdateDownloadFailedFormat": "Échec du téléchargement de la mise à jour :\r\n{0}"
+  "UpdateDownloadFailedFormat": "Échec du téléchargement de la mise à jour :\r\n{0}",
+  "ChkRunAsAdmin": "Demander les droits d'administrateur (UAC) par défaut"
 }

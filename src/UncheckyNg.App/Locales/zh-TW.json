@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "正在驗證 SHA-256 雜湊值...",
   "UpdateStatusVerifiedLaunching": "SHA-256 驗證通過！正在啟動安裝程式...",
   "UpdateChecksumMismatchFormat": "安全性檢查失敗！SHA-256 雜湊值不符，已刪除下載的檔案。\r\n\r\n預期：{0}\r\n實際：{1}",
-  "UpdateDownloadFailedFormat": "更新下載失敗：\r\n{0}"
+  "UpdateDownloadFailedFormat": "更新下載失敗：\r\n{0}",
+  "ChkRunAsAdmin": "預設要求系統管理員權限 (UAC)"
 }

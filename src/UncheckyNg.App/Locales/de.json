@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Prüfe SHA-256-Prüfsumme...",
   "UpdateStatusVerifiedLaunching": "SHA-256 bestätigt! Starte Setup...",
   "UpdateChecksumMismatchFormat": "Sicherheitsprüfung fehlgeschlagen! Die SHA-256-Prüfsumme stimmt nicht überein — die heruntergeladene Datei wurde gelöscht.\r\n\r\nErwartet: {0}\r\nTatsächlich: {1}",
-  "UpdateDownloadFailedFormat": "Update-Download fehlgeschlagen:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Update-Download fehlgeschlagen:\r\n{0}",
+  "ChkRunAsAdmin": "Standardmäßig Administratorrechte (UAC) anfordern"
 }

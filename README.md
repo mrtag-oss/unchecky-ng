@@ -18,9 +18,10 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - Blocks unwanted installers and applications directly inside UncheckyNg (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
   - Supports `*` / `?` process-name wildcards and filename-independent **PE `VersionInfo` metadata + Authenticode publisher signature** detection (`crypt32.dll`, offline with zero network calls) so renamed `.exe` files are still caught.
   - Includes a built-in cleaner for legacy Windows system locks (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
-- **Default UAC Elevation & Reliable Elevated Autostart**:
-  - `UncheckyNg.exe` embeds a `requireAdministrator` application manifest so manual launches request Administrator privileges immediately via UAC (needed to inspect elevated installers across UIPI, block processes, and edit `hosts` without a separate restart).
-  - Logon autostart registers a UTF-16 Task Scheduler XML task (`HighestAvailable`, runs on AC and battery power, no 72-hour execution timeout, Explorer startup delay + `ChangeWindowMessageFilterEx` for `TaskbarCreated` tray reliability) so startup after reboot stays completely UAC-free.
+- **Configurable UAC Elevation (Admin by Default), Instant Tray/Shortcut Open & Reliable Autostart**:
+  - Requests Administrator privileges via Windows UAC **by default** when launched fresh (can be toggled on/off anytime in **Settings → Request Administrator privileges (UAC) by default**).
+  - Single left-click on the system tray icon or re-launching the Desktop/Start Menu shortcut immediately brings the existing window to the foreground with **zero UAC prompt**.
+  - Logon autostart registers a UTF-16 Task Scheduler XML task (`HighestAvailable`, runs on AC and battery power, no 72-hour execution timeout, Explorer startup delay + `ChangeWindowMessageFilterEx` for `TaskbarCreated` tray reliability) when Admin mode is enabled (or standard `HKCU\Run` when disabled), keeping startup after reboot completely UAC-free.
 - **Optional `hosts` Adware CDN Blocking**:
   - Manages a bounded `# unchecky_ng_begin` ... `# unchecky_ng_end` section (37 known bundle/adware CDN domains) with automatic `hosts.unchecky_ng.bak` backup and safe in-place writes.
 - **Full 32-Language Localization (All Original Unchecky Languages)**:
@@ -61,7 +62,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNg.slnx -c Release
 
-# Run the full test suite (31 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC manifest / UpdateChecker SHA-256 / renamed .exe / 32-language locale)
+# Run the full test suite (32 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC manifest / UpdateChecker SHA-256 / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNg.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

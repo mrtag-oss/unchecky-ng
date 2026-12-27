@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verifiserer SHA-256-sjekksum...",
   "UpdateStatusVerifiedLaunching": "SHA-256 bekreftet! Starter installasjonsprogram...",
   "UpdateChecksumMismatchFormat": "Sikkerhetskontroll mislyktes! SHA-256-sjekksummen samsvarer ikke — den nedlastede filen ble slettet.\r\n\r\nForventet: {0}\r\nFaktisk: {1}",
-  "UpdateDownloadFailedFormat": "Nedlasting av oppdatering mislyktes:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Nedlasting av oppdatering mislyktes:\r\n{0}",
+  "ChkRunAsAdmin": "Be om administratorrettigheter (UAC) som standard"
 }

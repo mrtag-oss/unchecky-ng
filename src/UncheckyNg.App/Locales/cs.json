@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Ověřuji kontrolní součet SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 ověřeno! Spouštím instalátor...",
   "UpdateChecksumMismatchFormat": "Bezpečnostní kontrola selhala! Kontrolní součet SHA-256 nesouhlasí — stažený soubor byl smazán.\r\n\r\nOčekávaný: {0}\r\nSkutečný: {1}",
-  "UpdateDownloadFailedFormat": "Stahování aktualizace selhalo:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Stahování aktualizace selhalo:\r\n{0}",
+  "ChkRunAsAdmin": "Vyžadovat oprávnění správce (UAC) ve výchozím nastavení"
 }

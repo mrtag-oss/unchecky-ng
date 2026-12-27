@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "SHA-256 özeti doğrulanıyor...",
   "UpdateStatusVerifiedLaunching": "SHA-256 doğrulandı! Kurulum başlatılıyor...",
   "UpdateChecksumMismatchFormat": "Güvenlik doğrulaması başarısız! SHA-256 eşleşmedi — indirilen dosya silindi.\r\n\r\nBeklenen: {0}\r\nGerçek: {1}",
-  "UpdateDownloadFailedFormat": "Güncelleme indirilemedi:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Güncelleme indirilemedi:\r\n{0}",
+  "ChkRunAsAdmin": "Varsayılan olarak yönetici izinleri (UAC) iste"
 }

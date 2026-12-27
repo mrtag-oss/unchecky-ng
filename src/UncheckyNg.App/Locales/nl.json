@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "SHA-256-controlesom controleren...",
   "UpdateStatusVerifiedLaunching": "SHA-256 geverifieerd! Installatie starten...",
   "UpdateChecksumMismatchFormat": "Beveiligingscontrole mislukt! SHA-256-controlesom komt niet overeen — het gedownloade bestand is verwijderd.\r\n\r\nVerwacht: {0}\r\nWerkelijk: {1}",
-  "UpdateDownloadFailedFormat": "Downloaden van update mislukt:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Downloaden van update mislukt:\r\n{0}",
+  "ChkRunAsAdmin": "Standaard administratorrechten (UAC) aanvragen"
 }

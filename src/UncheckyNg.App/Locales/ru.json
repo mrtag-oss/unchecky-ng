@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Проверка контрольной суммы SHA-256…",
   "UpdateStatusVerifiedLaunching": "SHA-256 подтверждена! Запуск установщика…",
   "UpdateChecksumMismatchFormat": "Проверка безопасности не пройдена! Контрольная сумма SHA-256 не совпала — скачанный файл удалён.\r\n\r\nОжидалось: {0}\r\nПолучено: {1}",
-  "UpdateDownloadFailedFormat": "Не удалось скачать обновление:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Не удалось скачать обновление:\r\n{0}",
+  "ChkRunAsAdmin": "Запрашивать права администратора (UAC) по умолчанию"
 }

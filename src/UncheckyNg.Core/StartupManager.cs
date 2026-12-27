@@ -22,10 +22,10 @@ public static class StartupManager
         return IsScheduledTaskPresent();
     }
 
-    public static void SetEnabled(bool enabled, string exePath) =>
-        TrySetEnabled(enabled, exePath, out _);
+    public static void SetEnabled(bool enabled, string exePath, bool runElevated = true) =>
+        TrySetEnabled(enabled, exePath, out _, runElevated);
 
-    public static bool TrySetEnabled(bool enabled, string exePath, out string? warning)
+    public static bool TrySetEnabled(bool enabled, string exePath, out string? warning, bool runElevated = true)
     {
         warning = null;
 
@@ -38,10 +38,11 @@ public static class StartupManager
 
         var fullExePath = Path.GetFullPath(exePath);
 
-        // When running as Administrator, register an elevated logon task via XML
-        // with battery/time-limit restrictions explicitly disabled so UncheckyNg
-        // starts reliably on laptops (AC or battery) and never gets killed after 72h.
-        if (ProcessPrivilegeHelper.IsCurrentProcessElevated)
+        // When running as Administrator and Administrator mode is enabled (default),
+        // register an elevated logon task via XML with battery/time-limit restrictions
+        // explicitly disabled so UncheckyNg starts reliably on laptops (AC or battery)
+        // with no UAC prompt and never gets killed after 72h.
+        if (runElevated && ProcessPrivilegeHelper.IsCurrentProcessElevated)
         {
             if (TryCreateElevatedScheduledTask(fullExePath, out var taskError))
             {
@@ -50,6 +51,10 @@ public static class StartupManager
             }
 
             warning = $"Elevated Task Scheduler registration failed ({taskError}); fell back to HKCU Run.";
+        }
+        else if (!runElevated)
+        {
+            TryDeleteScheduledTask();
         }
 
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
@@ -203,6 +208,11 @@ public static class StartupManager
     {
         if (!ProcessPrivilegeHelper.IsCurrentProcessElevated || string.IsNullOrWhiteSpace(exePath))
             return false;
+
+        // If autostart was previously configured via HKCU Run (e.g. while non-admin) and
+        // Administrator mode is now active, transparently upgrade it to an elevated logon task.
+        if (IsRegistryRunEnabled() && !IsScheduledTaskPresent())
+            return TrySetEnabled(true, exePath, out _, runElevated: true);
 
         var query = RunSchtasks($"/Query /TN \"{TaskName}\" /XML");
         if (query.ExitCode != 0 || string.IsNullOrWhiteSpace(query.StdOut))

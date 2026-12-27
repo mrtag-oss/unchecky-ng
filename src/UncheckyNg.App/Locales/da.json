@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verificerer SHA-256-kontrolsum...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verificeret! Starter installationsprogram...",
   "UpdateChecksumMismatchFormat": "Sikkerhedstjek mislykkedes! SHA-256-kontrolsummen stemmer ikke overens — den downloadede fil er blevet slettet.\r\n\r\nForventet: {0}\r\nFaktisk: {1}",
-  "UpdateDownloadFailedFormat": "Download af opdatering mislykkedes:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Download af opdatering mislykkedes:\r\n{0}",
+  "ChkRunAsAdmin": "Anmod om administratorrettigheder (UAC) som standard"
 }

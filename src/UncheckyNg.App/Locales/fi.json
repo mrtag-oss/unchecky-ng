@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Tarkistetaan SHA-256-tarkistussummaa...",
   "UpdateStatusVerifiedLaunching": "SHA-256 vahvistettu! Käynnistetään asennus...",
   "UpdateChecksumMismatchFormat": "Turvatarkistus epäonnistui! SHA-256-tarkistussumma ei täsmää — ladattu tiedosto poistettiin.\r\n\r\nOdotettu: {0}\r\nTodellinen: {1}",
-  "UpdateDownloadFailedFormat": "Päivityksen lataus epäonnistui:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Päivityksen lataus epäonnistui:\r\n{0}",
+  "ChkRunAsAdmin": "Pyydä järjestelmänvalvojan oikeuksia (UAC) oletuksena"
 }

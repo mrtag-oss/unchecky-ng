@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Memverifikasi checksum SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 terverifikasi! Menjalankan pemasang...",
   "UpdateChecksumMismatchFormat": "Pemeriksaan keamanan gagal! Checksum SHA-256 tidak cocok — berkas yang diunduh telah dihapus.\r\n\r\nDiharapkan: {0}\r\nAktual: {1}",
-  "UpdateDownloadFailedFormat": "Gagal mengunduh pembaruan:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Gagal mengunduh pembaruan:\r\n{0}",
+  "ChkRunAsAdmin": "Minta hak administrator (UAC) secara default"
 }

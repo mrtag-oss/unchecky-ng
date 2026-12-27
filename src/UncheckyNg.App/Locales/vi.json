@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Đang xác minh SHA-256...",
   "UpdateStatusVerifiedLaunching": "Đã xác minh SHA-256! Đang mở trình cài đặt...",
   "UpdateChecksumMismatchFormat": "Kiểm tra bảo mật thất bại! Mã SHA-256 không khớp — tệp đã tải về đã bị xóa.\r\n\r\nMong đợi: {0}\r\nThực tế: {1}",
-  "UpdateDownloadFailedFormat": "Tải bản cập nhật thất bại:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Tải bản cập nhật thất bại:\r\n{0}",
+  "ChkRunAsAdmin": "Mặc định yêu cầu quyền quản trị viên (UAC)"
 }

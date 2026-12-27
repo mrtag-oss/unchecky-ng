@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Se verifică suma SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verificată! Se lansează instalarea...",
   "UpdateChecksumMismatchFormat": "Verificarea de securitate a eșuat! Suma SHA-256 nu corespunde — fișierul descărcat a fost șters.\r\n\r\nAșteptată: {0}\r\nReală: {1}",
-  "UpdateDownloadFailedFormat": "Descărcarea actualizării a eșuat:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Descărcarea actualizării a eșuat:\r\n{0}",
+  "ChkRunAsAdmin": "Solicită privilegii de administrator (UAC) în mod implicit"
 }

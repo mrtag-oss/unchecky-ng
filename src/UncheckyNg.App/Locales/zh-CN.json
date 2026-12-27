@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "正在校验 SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 校验通过！正在启动安装程序...",
   "UpdateChecksumMismatchFormat": "安全校验失败！SHA-256 校验和不匹配，已删除下载的文件。\r\n\r\n预期：{0}\r\n实际：{1}",
-  "UpdateDownloadFailedFormat": "更新下载失败：\r\n{0}"
+  "UpdateDownloadFailedFormat": "更新下载失败：\r\n{0}",
+  "ChkRunAsAdmin": "默认请求管理员权限 (UAC)"
 }

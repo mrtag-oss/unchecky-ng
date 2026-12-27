@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Επαλήθευση SHA-256...",
   "UpdateStatusVerifiedLaunching": "Το SHA-256 επαληθεύτηκε! Εκκίνηση εγκαταστάτη...",
   "UpdateChecksumMismatchFormat": "Αποτυχία ελέγχου ασφαλείας! Το άθροισμα SHA-256 δεν ταιριάζει — το αρχείο διαγράφηκε.\r\n\r\nΑναμενόμενο: {0}\r\nΠραγματικό: {1}",
-  "UpdateDownloadFailedFormat": "Αποτυχία λήψης ενημέρωσης:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Αποτυχία λήψης ενημέρωσης:\r\n{0}",
+  "ChkRunAsAdmin": "Αίτηση δικαιωμάτων διαχειριστή (UAC) από προεπιλογή"
 }

@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verifierar SHA-256-kontrollsumma...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verifierad! Startar installationsprogram...",
   "UpdateChecksumMismatchFormat": "Säkerhetskontrollen misslyckades! SHA-256-kontrollsumman stämmer inte — den hämtade filen har tagits bort.\r\n\r\nFörväntad: {0}\r\nFaktisk: {1}",
-  "UpdateDownloadFailedFormat": "Nedladdning av uppdatering misslyckades:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Nedladdning av uppdatering misslyckades:\r\n{0}",
+  "ChkRunAsAdmin": "Begär administratörsbehörighet (UAC) som standard"
 }

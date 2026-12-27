@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verifying SHA-256 checksum...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verified! Launching installer...",
   "UpdateChecksumMismatchFormat": "Security check failed! SHA-256 checksum mismatch — the downloaded file has been deleted.\r\n\r\nExpected: {0}\r\nActual: {1}",
-  "UpdateDownloadFailedFormat": "Update download failed:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Update download failed:\r\n{0}",
+  "ChkRunAsAdmin": "Request Administrator privileges (UAC) by default"
 }

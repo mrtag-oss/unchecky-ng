@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "A verificar a soma SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verificada! A iniciar o instalador...",
   "UpdateChecksumMismatchFormat": "Falha na verificação de segurança! A soma SHA-256 não coincide — o ficheiro transferido foi eliminado.\r\n\r\nEsperada: {0}\r\nObtida: {1}",
-  "UpdateDownloadFailedFormat": "Falha ao transferir a atualização:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Falha ao transferir a atualização:\r\n{0}",
+  "ChkRunAsAdmin": "Pedir privilégios de administrador (UAC) por predefinição"
 }

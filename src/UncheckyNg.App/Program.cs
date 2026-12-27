@@ -1,9 +1,11 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using UncheckyNg.Core;
 
 namespace UncheckyNg.App;
 
-internal static class Program
+public static class Program
 {
     private const string SingleInstanceMutexName = @"Local\UncheckyNg.SingleInstance";
 
@@ -16,39 +18,126 @@ internal static class Program
         var startMinimized = args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
         var waitPrevious = args.Any(a => string.Equals(a, "--elevated-restart", StringComparison.OrdinalIgnoreCase));
 
-        using var mutex = new Mutex(false, SingleInstanceMutexName);
+        Mutex? mutex = null;
         var acquired = false;
         try
         {
-            var timeout = waitPrevious ? TimeSpan.FromSeconds(4) : TimeSpan.Zero;
-            acquired = mutex.WaitOne(timeout, false);
+            mutex = new Mutex(false, SingleInstanceMutexName);
+            try
+            {
+                var timeout = waitPrevious ? TimeSpan.FromSeconds(4) : TimeSpan.Zero;
+                acquired = mutex.WaitOne(timeout, false);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
         }
-        catch (AbandonedMutexException)
+        catch (UnauthorizedAccessException)
         {
-            acquired = true;
+            // An elevated UncheckyNg instance already owns the single-instance mutex.
+            acquired = false;
         }
 
         if (!acquired)
         {
+            mutex?.Dispose();
             if (!startMinimized)
             {
-                var settings = SettingsStore.Load();
-                var t = UiStrings.For(settings.Language);
-                MessageBox.Show(t.AlreadyRunning, "UncheckyNg", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (!SingleInstanceActivator.SignalExistingInstance())
+                {
+                    var existingSettings = SettingsStore.Load();
+                    var t = UiStrings.For(existingSettings.Language);
+                    MessageBox.Show(t.AlreadyRunning, "UncheckyNg", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
+            return 0;
+        }
+
+        // Request UAC elevation by default (controlled by Settings -> RunAsAdministrator)
+        // only when no existing instance is running, so clicking a shortcut while UncheckyNg
+        // is already in the tray wakes it immediately with zero UAC prompt.
+        var launchSettings = SettingsStore.Load();
+        if (ShouldAutoElevate(launchSettings, ProcessPrivilegeHelper.IsCurrentProcessElevated, args))
+        {
+            try { mutex?.ReleaseMutex(); } catch { }
+            mutex?.Dispose();
+
+            if (TryRelaunchElevated(args))
+                return 0;
+
             return 0;
         }
 
         try
         {
             ApplicationConfiguration.Initialize();
-            Application.Run(new MainForm(startMinimized));
+            using var form = new MainForm(startMinimized);
+            using var activator = new SingleInstanceActivator(() =>
+            {
+                try
+                {
+                    if (!form.IsDisposed && form.IsHandleCreated)
+                        form.BeginInvoke(form.ShowAndActivate);
+                }
+                catch { }
+            });
+            Application.Run(form);
         }
         finally
         {
-            try { mutex.ReleaseMutex(); } catch { }
+            try { mutex?.ReleaseMutex(); } catch { }
+            mutex?.Dispose();
         }
         return 0;
+    }
+
+    public static bool ShouldAutoElevate(AppSettings settings, bool isElevated, string[] args)
+    {
+        if (isElevated || !settings.RunAsAdministrator)
+            return false;
+
+        if (args.Any(IsCliFlag))
+            return false;
+
+        if (args.Any(a =>
+                string.Equals(a, "--no-uac", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "--elevated-restart", StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return true;
+    }
+
+    private static bool TryRelaunchElevated(string[] originalArgs)
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            var forwarded = new List<string>();
+            foreach (var a in originalArgs)
+            {
+                if (string.Equals(a, "--elevated-restart", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                forwarded.Add(a.Contains(' ') ? $"\"{a.Replace("\"", "\\\"")}\"" : a);
+            }
+            forwarded.Add("--elevated-restart");
+
+            Process.Start(new ProcessStartInfo(exePath, string.Join(" ", forwarded))
+            {
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // User cancelled UAC prompt.
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsCliFlag(string arg) =>
@@ -90,7 +179,8 @@ internal static class Program
         if (lower.Contains("--autostart-enable"))
         {
             var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-            var ok = StartupManager.TrySetEnabled(true, exePath, out var warn);
+            var currentSettings = SettingsStore.Load();
+            var ok = StartupManager.TrySetEnabled(true, exePath, out var warn, runElevated: currentSettings.RunAsAdministrator);
             if (!quiet && !string.IsNullOrWhiteSpace(warn))
                 Console.WriteLine(warn);
             return ok ? 0 : 0; // Registry fallback already applied if Task Scheduler warned

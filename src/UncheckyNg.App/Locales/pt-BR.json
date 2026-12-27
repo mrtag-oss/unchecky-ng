@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "Verificando checksum SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 verificado! Iniciando instalador...",
   "UpdateChecksumMismatchFormat": "Falha na verificação de segurança! O checksum SHA-256 não corresponde — o arquivo baixado foi excluído.\r\n\r\nEsperado: {0}\r\nObtido: {1}",
-  "UpdateDownloadFailedFormat": "Falha ao baixar a atualização:\r\n{0}"
+  "UpdateDownloadFailedFormat": "Falha ao baixar a atualização:\r\n{0}",
+  "ChkRunAsAdmin": "Solicitar privilégios de administrador (UAC) por padrão"
 }

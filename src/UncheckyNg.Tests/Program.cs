@@ -429,15 +429,9 @@ internal static class Program
             var parsed = JsonSerializer.Deserialize<ScanEvent>(legacyJson);
             AssertTrue(parsed is not null && !parsed.RequiresElevation && parsed.Applied, "Legacy ScanEvent deserializes cleanly");
 
-            // Verify compiled UncheckyNg.exe embeds the requireAdministrator UAC manifest
-            var appExe = Path.Combine(AppContext.BaseDirectory, "UncheckyNg.exe");
-            if (File.Exists(appExe))
-            {
-                var exeBytes = File.ReadAllBytes(appExe);
-                var ascii = System.Text.Encoding.UTF8.GetString(exeBytes);
-                AssertTrue(ascii.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal),
-                    "UncheckyNg.exe embeds requireAdministrator UAC manifest");
-            }
+            // Legacy settings.json missing RunAsAdministrator must default to true (Admin by default)
+            var legacySettings = JsonSerializer.Deserialize<AppSettings>("""{"DryRun":false,"Language":"en"}""");
+            AssertTrue(legacySettings is not null && legacySettings.RunAsAdministrator, "Legacy settings.json defaults RunAsAdministrator to true");
         });
 
         Test("Radio button Express -> Custom selection", () =>
@@ -1397,15 +1391,27 @@ internal static class Program
             }
         });
 
-        Test("UncheckyNg.exe embeds requireAdministrator UAC manifest and Inno postinstall uses runascurrentuser", () =>
+        Test("UAC elevation defaults to Administrator, respects in-app toggle, and Inno postinstall uses runascurrentuser", () =>
         {
             var repoRoot = FindRepoRoot();
             AssertTrue(!string.IsNullOrEmpty(repoRoot), "Located repository root");
 
+            // Admin UAC mode must be ON by default, while manifest stays asInvoker so the user can toggle UAC off
+            // and shortcut clicks can wake an already-running tray instance without triggering UAC.
+            var defaultSettings = new AppSettings();
+            AssertTrue(defaultSettings.RunAsAdministrator, "AppSettings.RunAsAdministrator defaults to true");
+            AssertTrue(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: false, []), "Auto-elevates on normal non-admin launch by default");
+            AssertTrue(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: false, ["--minimized"]), "Auto-elevates minimized launch when RunAsAdministrator is enabled");
+            AssertFalse(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: true, []), "Does not re-elevate when already Administrator");
+            AssertFalse(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: false, ["--elevated-restart"]), "Does not loop when --elevated-restart is set");
+            AssertFalse(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: false, ["--no-uac"]), "Respects --no-uac override");
+            AssertFalse(UncheckyNg.App.Program.ShouldAutoElevate(defaultSettings, isElevated: false, ["--help"]), "Does not elevate CLI --help");
+            AssertFalse(UncheckyNg.App.Program.ShouldAutoElevate(new AppSettings { RunAsAdministrator = false }, isElevated: false, []), "Does not request UAC when toggle is disabled");
+
             var manifestPath = Path.Combine(repoRoot!, "src", "UncheckyNg.App", "app.manifest");
             AssertTrue(File.Exists(manifestPath), "src/UncheckyNg.App/app.manifest exists");
             var manifestXml = File.ReadAllText(manifestPath);
-            AssertTrue(manifestXml.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal), "app.manifest requests requireAdministrator");
+            AssertTrue(manifestXml.Contains("level=\"asInvoker\"", StringComparison.Ordinal), "app.manifest uses asInvoker so UAC toggle and zero-UAC shortcut wake-up work");
 
             var builtAppExe = Path.Combine(AppContext.BaseDirectory, "UncheckyNg.exe");
             if (!File.Exists(builtAppExe))
@@ -1415,7 +1421,7 @@ internal static class Program
             }
             AssertTrue(File.Exists(builtAppExe), $"Built UncheckyNg.exe exists ({builtAppExe})");
             var exeText = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(builtAppExe));
-            AssertTrue(exeText.Contains("level=\"requireAdministrator\"", StringComparison.Ordinal), "Built UncheckyNg.exe embeds requireAdministrator manifest");
+            AssertTrue(exeText.Contains("level=\"asInvoker\"", StringComparison.Ordinal), "Built UncheckyNg.exe embeds asInvoker manifest");
 
             var issPath = Path.Combine(repoRoot!, "installer", "UncheckyNg.iss");
             AssertTrue(File.Exists(issPath), "installer/UncheckyNg.iss exists");
@@ -1427,7 +1433,7 @@ internal static class Program
                 .ToList();
             AssertTrue(postInstallLines.Count > 0, "Inno Setup script has postinstall launch entry");
             foreach (var line in postInstallLines)
-                AssertTrue(line.Contains("runascurrentuser", StringComparison.OrdinalIgnoreCase), $"Inno postinstall entry must include runascurrentuser to avoid Win32 error 740: {line}");
+                AssertTrue(line.Contains("runascurrentuser", StringComparison.OrdinalIgnoreCase), $"Inno postinstall entry must include runascurrentuser to launch elevated after install: {line}");
         });
 
         Test("UpdateChecker parses GitHub Releases JSON, validates trusted URLs, verifies SHA-256, and rejects tampered downloads", () =>
@@ -1552,6 +1558,72 @@ internal static class Program
             }
         });
 
+        Test("SingleInstanceActivator and WmShowExistingWindow restore hidden MainForm from tray cleanly", () =>
+        {
+            var uniqueEvent = $@"Local\UncheckyNg.TestActivate.{Guid.NewGuid():N}";
+            using var form = new MainForm(forceMinimized: true);
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-2400, -2400);
+
+            using var activator = new SingleInstanceActivator(() =>
+            {
+                try
+                {
+                    if (!form.IsDisposed && form.IsHandleCreated)
+                        form.BeginInvoke(form.ShowAndActivate);
+                }
+                catch { }
+            }, uniqueEvent);
+
+            var stayedHiddenInitially = false;
+            var restoredByShortcutEvent = false;
+            var restoredByTrayClick = false;
+            var restoredByWmFallback = false;
+
+            var stage = 0;
+            var timer = new System.Windows.Forms.Timer { Interval = 90 };
+            timer.Tick += (_, _) =>
+            {
+                stage++;
+                if (stage == 1)
+                {
+                    stayedHiddenInitially = !form.Visible;
+                    var signaled = SingleInstanceActivator.SignalExistingInstance(uniqueEvent, allowBroadcastFallback: false);
+                    AssertTrue(signaled, "SignalExistingInstance reached running activator event");
+                }
+                else if (stage == 4)
+                {
+                    restoredByShortcutEvent = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                    // Hide back to tray and restore via tray click path (ShowAndActivate)
+                    form.Hide();
+                    form.ShowInTaskbar = false;
+                    form.ShowAndActivate();
+                }
+                else if (stage == 6)
+                {
+                    restoredByTrayClick = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                    // Hide back to tray and test cross-UIPI WM fallback path
+                    form.Hide();
+                    form.ShowInTaskbar = false;
+                    PostMessageW(form.Handle, (uint)SingleInstanceActivator.WmShowExistingWindow, 0, 0);
+                }
+                else if (stage >= 9)
+                {
+                    restoredByWmFallback = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                    timer.Stop();
+                    Application.ExitThread();
+                }
+            };
+            timer.Start();
+            Application.Run(form);
+            timer.Dispose();
+
+            AssertTrue(stayedHiddenInitially, "MainForm started hidden in tray");
+            AssertTrue(restoredByShortcutEvent, "Shortcut launch (SingleInstanceActivator) opened hidden MainForm");
+            AssertTrue(restoredByTrayClick, "Tray click (ShowAndActivate) restored MainForm after closing to tray");
+            AssertTrue(restoredByWmFallback, "WmShowExistingWindow fallback restored hidden MainForm");
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
     }
@@ -1654,6 +1726,9 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern uint MsgWaitForMultipleObjects(uint nCount, nint pHandles, bool bWaitAll, uint dwMilliseconds, uint dwWakeMask);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
 
     private static byte[] RenderSyntheticCheckBox(
         int width, int height, Color bg, Color tlBorder, Color brBorder, Color boxFill, Color checkColor, bool checkedGlyph)

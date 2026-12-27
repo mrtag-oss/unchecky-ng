@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "SHA-256 チェックサムを検証しています...",
   "UpdateStatusVerifiedLaunching": "SHA-256 を確認しました！インストーラーを起動しています...",
   "UpdateChecksumMismatchFormat": "セキュリティチェックに失敗しました。SHA-256 チェックサムが一致しないため、ダウンロードしたファイルを削除しました。\r\n\r\n期待値: {0}\r\n実際値: {1}",
-  "UpdateDownloadFailedFormat": "アップデートのダウンロードに失敗しました:\r\n{0}"
+  "UpdateDownloadFailedFormat": "アップデートのダウンロードに失敗しました:\r\n{0}",
+  "ChkRunAsAdmin": "デフォルトで管理者権限 (UAC) を要求する"
 }

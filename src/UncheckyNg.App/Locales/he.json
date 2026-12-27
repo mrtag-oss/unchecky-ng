@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "מאמת סיכום ביקורת SHA-256...",
   "UpdateStatusVerifiedLaunching": "SHA-256 אומת! מפעיל התקנה...",
   "UpdateChecksumMismatchFormat": "בדיקת האבטחה נכשלה! אי-התאמה ב-SHA-256 — הקובץ שהורד נמחק.\r\n\r\nצפוי: {0}\r\nבפועל: {1}",
-  "UpdateDownloadFailedFormat": "הורדת העדכון נכשלה:\r\n{0}"
+  "UpdateDownloadFailedFormat": "הורדת העדכון נכשלה:\r\n{0}",
+  "ChkRunAsAdmin": "בקש הרשאות מנהל (UAC) כברירת מחדל"
 }

@@ -124,5 +124,6 @@
   "UpdateStatusVerifyingSha256": "SHA-256 체크섬 검증 중...",
   "UpdateStatusVerifiedLaunching": "SHA-256 검증 완료! 설치 프로그램 실행 중...",
   "UpdateChecksumMismatchFormat": "보안 검사에 실패했습니다! SHA-256 체크섬이 일치하지 않아 다운로드한 파일을 삭제했습니다.\r\n\r\n예상값: {0}\r\n실제값: {1}",
-  "UpdateDownloadFailedFormat": "업데이트 다운로드 실패:\r\n{0}"
+  "UpdateDownloadFailedFormat": "업데이트 다운로드 실패:\r\n{0}",
+  "ChkRunAsAdmin": "기본적으로 관리자 권한(UAC) 요청"
 }

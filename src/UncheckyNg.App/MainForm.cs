@@ -89,6 +89,7 @@ public sealed class MainForm : Form
     private CheckBox _chkWarnOnRecheck = null!;
     private CheckBox _chkStartMinimized = null!;
     private CheckBox _chkStartWithWindows = null!;
+    private CheckBox _chkRunAsAdmin = null!;
     private CheckBox _chkAutoCheckUpdates = null!;
     private Label _lblInterval = null!;
     private Label _lblLanguage = null!;
@@ -131,6 +132,11 @@ public sealed class MainForm : Form
             ContextMenuStrip = menu,
             Visible = true
         };
+        _trayIcon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                ShowAndActivate();
+        };
         _trayIcon.DoubleClick += (_, _) => ShowAndActivate();
         _trayIcon.BalloonTipClicked += (_, _) => OnBalloonTipClicked();
         _trayIcon.BalloonTipClosed += (_, _) =>
@@ -160,7 +166,8 @@ public sealed class MainForm : Form
 
         // Auto-repair legacy elevated scheduled task if it has broken battery/72h defaults.
         var currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
-        _ = Task.Run(() => StartupManager.EnsureElevatedTaskHealthy(currentExe));
+        if (_settings.RunAsAdministrator)
+            _ = Task.Run(() => StartupManager.EnsureElevatedTaskHealthy(currentExe));
 
         if (_settings.AutoCheckUpdates)
             _ = RunStartupUpdateCheckAsync();
@@ -459,6 +466,7 @@ public sealed class MainForm : Form
         _chkWarnOnRecheck = new CheckBox { Text = _t.ChkWarnOnRecheck, AutoSize = true, Checked = _settings.WarnOnRecheck };
         _chkStartMinimized = new CheckBox { Text = _t.ChkStartMinimized, AutoSize = true, Checked = _settings.StartMinimized };
         _chkStartWithWindows = new CheckBox { Text = _t.ChkStartWithWindows, AutoSize = true, Checked = StartupManager.IsEnabled() };
+        _chkRunAsAdmin = new CheckBox { Text = _t.ChkRunAsAdmin, AutoSize = true, Checked = _settings.RunAsAdministrator };
         _chkAutoCheckUpdates = new CheckBox { Text = _t.ChkAutoCheckUpdates, AutoSize = true, Checked = _settings.AutoCheckUpdates };
 
         var intervalPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 4) };
@@ -520,6 +528,7 @@ public sealed class MainForm : Form
             _chkWarnOnRecheck,
             _chkStartMinimized,
             _chkStartWithWindows,
+            _chkRunAsAdmin,
             _chkAutoCheckUpdates,
             intervalPanel,
             langPanel,
@@ -990,10 +999,14 @@ public sealed class MainForm : Form
     private void SaveSettings()
     {
         var newLang = (_cmbLang.SelectedItem as LanguageInfo)?.Code ?? LanguageCatalog.DefaultCode;
+        var shouldElevateNow = _chkRunAsAdmin.Checked && !ProcessPrivilegeHelper.IsCurrentProcessElevated;
+
         _settings.DryRun = _chkDryRun.Checked;
         _settings.ShowNotifications = _chkNotifications.Checked;
         _settings.WarnOnRecheck = _chkWarnOnRecheck.Checked;
         _settings.StartMinimized = _chkStartMinimized.Checked;
+        _settings.StartWithWindows = _chkStartWithWindows.Checked;
+        _settings.RunAsAdministrator = _chkRunAsAdmin.Checked;
         _settings.AutoCheckUpdates = _chkAutoCheckUpdates.Checked;
         _settings.ScanIntervalMs = (int)_numInterval.Value;
         _settings.Language = newLang;
@@ -1008,7 +1021,7 @@ public sealed class MainForm : Form
         try
         {
             var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
-            StartupManager.SetEnabled(_chkStartWithWindows.Checked, exePath);
+            StartupManager.SetEnabled(_chkStartWithWindows.Checked, exePath, runElevated: _settings.RunAsAdministrator);
         }
         catch (Exception ex)
         {
@@ -1016,6 +1029,12 @@ public sealed class MainForm : Form
         }
 
         SetLanguage(newLang);
+        if (shouldElevateNow)
+        {
+            RestartAsAdministrator();
+            return;
+        }
+
         MessageBox.Show(this, _t.SettingsSaved, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -1095,6 +1114,7 @@ public sealed class MainForm : Form
         _chkWarnOnRecheck.Text = _t.ChkWarnOnRecheck;
         _chkStartMinimized.Text = _t.ChkStartMinimized;
         _chkStartWithWindows.Text = _t.ChkStartWithWindows;
+        _chkRunAsAdmin.Text = _t.ChkRunAsAdmin;
         _chkAutoCheckUpdates.Text = _t.ChkAutoCheckUpdates;
         _lblInterval.Text = _t.LblInterval;
         _lblLanguage.Text = _t.LblLanguage;
@@ -1109,24 +1129,51 @@ public sealed class MainForm : Form
         UpdateStatusUi();
     }
 
-    internal void ShowAndActivate()
+    public void ShowAndActivate()
     {
+        if (IsDisposed)
+            return;
+
         _suppressInitialShow = false;
-        ShowInTaskbar = true;
+        if (!ShowInTaskbar)
+            ShowInTaskbar = true;
         if (!Visible)
             Show();
         if (WindowState == FormWindowState.Minimized)
             WindowState = FormWindowState.Normal;
-        Activate();
+
+        if (IsHandleCreated)
+        {
+            ShowWindow(Handle, IsIconic(Handle) ? SW_RESTORE : SW_SHOW);
+            var wasTopMost = TopMost;
+            if (!wasTopMost)
+            {
+                TopMost = true;
+                TopMost = false;
+            }
+            BringToFront();
+            Activate();
+            SetForegroundWindow(Handle);
+        }
+        else
+        {
+            BringToFront();
+            Activate();
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Allow Medium-integrity explorer.exe to broadcast TaskbarCreated to elevated UncheckyNg.
+        // Allow Medium-integrity explorer.exe / shortcut launchers to notify elevated UncheckyNg.
         if (WmTaskbarCreated != 0)
         {
             try { ChangeWindowMessageFilterEx(Handle, (uint)WmTaskbarCreated, MSGFLT_ALLOW, 0); }
+            catch { }
+        }
+        if (SingleInstanceActivator.WmShowExistingWindow != 0)
+        {
+            try { ChangeWindowMessageFilterEx(Handle, (uint)SingleInstanceActivator.WmShowExistingWindow, MSGFLT_ALLOW, 0); }
             catch { }
         }
     }
@@ -1148,6 +1195,10 @@ public sealed class MainForm : Form
     {
         if (WmTaskbarCreated != 0 && m.Msg == WmTaskbarCreated && !_allowExit && !IsDisposed)
             RefreshTrayIcon();
+        else if (SingleInstanceActivator.WmShowExistingWindow != 0 &&
+                 m.Msg == SingleInstanceActivator.WmShowExistingWindow &&
+                 !_allowExit && !IsDisposed)
+            ShowAndActivate();
 
         base.WndProc(ref m);
     }
@@ -1344,6 +1395,25 @@ public sealed class MainForm : Form
         Close();
     }
 
+    private bool _resourcesCleanedUp;
+
+    private void CleanupRuntimeResources()
+    {
+        if (_resourcesCleanedUp)
+            return;
+        _resourcesCleanedUp = true;
+
+        try { _updateCts.Cancel(); } catch { }
+        StopTrayReadinessWatch();
+        try { _engine.Dispose(); } catch { }
+        try
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+        }
+        catch { }
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
@@ -1354,10 +1424,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        try { _updateCts.Cancel(); } catch { }
-        StopTrayReadinessWatch();
-        _engine.Dispose();
-        _trayIcon.Dispose();
+        CleanupRuntimeResources();
         base.OnFormClosing(e);
     }
 
@@ -1365,11 +1432,14 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
-            try { _updateCts.Cancel(); } catch { }
-            _updateCts.Dispose();
+            CleanupRuntimeResources();
+            try { _updateCts.Dispose(); } catch { }
         }
         base.Dispose(disposing);
     }
+
+    private const int SW_SHOW = 5;
+    private const int SW_RESTORE = 9;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int RegisterWindowMessage(string lpString);
@@ -1379,4 +1449,13 @@ public sealed class MainForm : Form
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint FindWindow(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hWnd);
 }
