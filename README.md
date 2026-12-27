@@ -1,4 +1,4 @@
-# UncheckyNg
+# UncheckyNG
 
 **English** | [Русский](README.ru.md)
 
@@ -13,9 +13,9 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 - **Smart Offer Removal & Re-check Warnings**:
   - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU) and switches `Express / Typical` radio options to `Custom`.
   - **False-positive protection**: protects license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes.
-  - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNg shows a single native Windows notification (click it to uncheck the offer / switch back to Custom, or dismiss it to keep your choice) instead of fighting the user in a loop.
+  - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNG shows a single native Windows notification (click it to uncheck the offer / switch back to Custom, or dismiss it to keep your choice) instead of fighting the user in a loop.
 - **App Blocks (Wildcards + Renamed `.exe` Detection)**:
-  - Blocks unwanted installers and applications directly inside UncheckyNg (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
+  - Blocks unwanted installers and applications directly inside UncheckyNG (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
   - Supports `*` / `?` process-name wildcards and filename-independent **PE `VersionInfo` metadata + Authenticode publisher signature** detection (`crypt32.dll`, offline with zero network calls) so renamed `.exe` files are still caught.
   - Includes a built-in cleaner for legacy Windows system locks (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
 - **Configurable UAC Elevation (Admin by Default), Instant Tray/Shortcut Open & Reliable Autostart**:
@@ -27,15 +27,15 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 - **Full 32-Language Localization (All Original Unchecky Languages)**:
   - Embedded native translations for all **32** languages from the original Unchecky (`English`, `Russian`, `Ukrainian`, `German`, `French`, `Spanish`, `Italian`, `Portuguese (Brazil/Portugal)`, `Polish`, `Dutch`, `Czech`, `Danish`, `Swedish`, `Norwegian`, `Finnish`, `Hungarian`, `Romanian`, `Croatian`, `Catalan`, `Bulgarian`, `Estonian`, `Lithuanian`, `Greek`, `Turkish`, `Hebrew` with RTL layout, `Indonesian`, `Vietnamese`, `Japanese`, `Korean`, `Chinese Simplified & Traditional`) with automatic Windows locale detection, instant live switching, multilingual installer rules, and 23 localized Inno Setup installer languages.
 - **Automatic Update Check with SHA-256 Verification**:
-  - Checks official GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`) on startup (toggleable in Settings) or on demand from Settings / system tray, notifies via Windows tray notification when a newer version is out, downloads `UncheckyNg_Setup.exe`, and strictly verifies its **SHA-256** checksum against `SHA256SUMS.txt` from the same release before launching the installer (any mismatched download is immediately deleted).
+  - Checks official GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`) on startup (toggleable in Settings) or on demand from Settings / system tray, notifies via Windows tray notification when a newer version is out, downloads `UncheckyNG_Setup.exe`, and strictly verifies its **SHA-256** checksum against `SHA256SUMS.txt` from the same release before launching the installer (any mismatched download is immediately deleted).
 - **Standard Native Installer & Uninstaller (Inno Setup 6) with Automatic `.NET 10 Runtime` Download**:
-  - `UncheckyNg_Setup.exe` is built as a standard native Win32 **Inno Setup 6** installer (works on clean Windows 10/11 machines without `.NET 10` pre-installed, automatically checks for **Microsoft .NET 10 Desktop Runtime (x64)** and downloads/installs it from Microsoft's official endpoint, supports GUI install/upgrade, `/VERYSILENT` mode, and clean Windows uninstall).
+  - `UncheckyNG_Setup.exe` is built as a standard native Win32 **Inno Setup 6** installer (works on clean Windows 10/11 machines without `.NET 10` pre-installed, automatically checks for **Microsoft .NET 10 Desktop Runtime (x64)** and downloads/installs it from Microsoft's official endpoint, supports GUI install/upgrade, `/VERYSILENT` mode, and clean Windows uninstall).
 
 ---
 
 ## Download
 
-Grab the latest **`UncheckyNg_Setup.exe`** from [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
+Grab the latest **`UncheckyNG_Setup.exe`** from [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
 Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) is missing, the installer automatically downloads, verifies, and installs it from Microsoft.
 
@@ -43,13 +43,13 @@ Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.micros
 
 ## Project Layout
 
-- `src/UncheckyNg.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), updater (`UpdateChecker`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
-- `src/UncheckyNg.App` — system-tray GUI (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 embedded `Locales/*.json` packs) and CLI commands.
-- `installer/UncheckyNg.iss` — native Win32 **Inno Setup 6** installer script (23-language wizard + auto-detection for all 32 app languages, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
+- `src/UncheckyNG.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), updater (`UpdateChecker`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
+- `src/UncheckyNG.App` — system-tray GUI (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 embedded `Locales/*.json` packs) and CLI commands.
+- `installer/UncheckyNG.iss` — native Win32 **Inno Setup 6** installer script (23-language wizard + auto-detection for all 32 app languages, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
 - `.github/workflows/release.yml` — GitHub Actions CI/release workflow (builds, runs tests, submits binaries and Inno Setup 6 installer to SignPath Foundation, and publishes GitHub Releases on `v*` tags).
-- `src/UncheckyNg.Setup` — optional standalone C# setup library & test harness (`SetupEngine`).
-- `src/UncheckyNg.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
-- `build-installer.ps1` — builds `release\UncheckyNg_Setup.exe`.
+- `src/UncheckyNG.Setup` — optional standalone C# setup library & test harness (`SetupEngine`).
+- `src/UncheckyNG.Tests` — automated unit and live end-to-end tests (Win32, UIA, Delphi `TACLCheckBox`, renamed `.exe`, localization, Task Scheduler XML).
+- `build-installer.ps1` — builds `release\UncheckyNG_Setup.exe`.
 - `rules.default.json` — reference copy of the built-in rules.
 
 ---
@@ -60,30 +60,30 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 
 ```powershell
 # Build the solution
-dotnet build UncheckyNg.slnx -c Release
+dotnet build UncheckyNG.slnx -c Release
 
 # Run the full test suite (32 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC manifest / UpdateChecker SHA-256 / tray & shortcut activation / renamed .exe / 32-language locale)
-dotnet run --project src\UncheckyNg.Tests -c Release
+dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
 
 # Silent install / uninstall (Inno Setup)
-.\release\UncheckyNg_Setup.exe /VERYSILENT /NORESTART
-.\release\UncheckyNg_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNg" /TASKS="desktopicon,autostart,hostsblock"
-"C:\Program Files\UncheckyNg\unins000.exe" /VERYSILENT /NORESTART
+.\release\UncheckyNG_Setup.exe /VERYSILENT /NORESTART
+.\release\UncheckyNG_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNG" /TASKS="desktopicon,autostart,hostsblock"
+"C:\Program Files\UncheckyNG\unins000.exe" /VERYSILENT /NORESTART
 
 # Launch GUI from source
-dotnet run --project src\UncheckyNg.App -c Release
+dotnet run --project src\UncheckyNG.App -c Release
 
 # CLI modes
-UncheckyNg.exe --help
-UncheckyNg.exe --scan-once --dry-run
-UncheckyNg.exe --watch
-UncheckyNg.exe --hosts-status
-UncheckyNg.exe --blocks-status
-UncheckyNg.exe --remove-system-blocks
-UncheckyNg.exe --export-rules
+UncheckyNG.exe --help
+UncheckyNG.exe --scan-once --dry-run
+UncheckyNG.exe --watch
+UncheckyNG.exe --hosts-status
+UncheckyNG.exe --blocks-status
+UncheckyNG.exe --remove-system-blocks
+UncheckyNG.exe --export-rules
 ```
 
 ---

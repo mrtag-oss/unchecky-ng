@@ -1,0 +1,286 @@
+namespace UncheckyNG.Core;
+
+public sealed class WatchEngine : IDisposable
+{
+    private const int EventDebounceMs = 25;
+    private const int MaxPendingHwnds = 64;
+    private const int NonInstallerCooldownMs = 250;
+
+    private readonly WindowScanner _scanner;
+    private readonly ProcessBlocker? _blocker;
+    private readonly ActivityLog _log;
+    private readonly Func<AppSettings> _settingsProvider;
+    private readonly bool _enableWinEventTrigger;
+    private readonly bool _includeOwnProcessInWinEvents;
+    private CancellationTokenSource? _cts;
+    private Task? _loopTask;
+    private WinEventTrigger? _winEvents;
+
+    private readonly Lock _pendingLock = new();
+    private readonly HashSet<nint> _pendingHwnds = [];
+    private readonly Dictionary<nint, long> _nonInstallerCooldown = [];
+    private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+
+    public event Action<ScanEvent>? EventDetected;
+    public event Action<Exception>? ErrorOccurred;
+
+    private readonly Lock _lifecycleLock = new();
+
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_lifecycleLock)
+                return _loopTask is not null && !_loopTask.IsCompleted;
+        }
+    }
+
+    public WatchEngine(
+        WindowScanner scanner,
+        ActivityLog log,
+        Func<AppSettings> settingsProvider,
+        ProcessBlocker? blocker = null,
+        bool enableWinEventTrigger = true,
+        bool includeOwnProcessInWinEvents = false)
+    {
+        _scanner = scanner;
+        _blocker = blocker;
+        _log = log;
+        _settingsProvider = settingsProvider;
+        _enableWinEventTrigger = enableWinEventTrigger;
+        _includeOwnProcessInWinEvents = includeOwnProcessInWinEvents;
+    }
+
+    public void Start()
+    {
+        lock (_lifecycleLock)
+        {
+            if (_loopTask is not null && !_loopTask.IsCompleted)
+                return;
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            if (_enableWinEventTrigger)
+            {
+                _winEvents = new WinEventTrigger(OnWinEventWindowActivity, _includeOwnProcessInWinEvents);
+                _winEvents.Start();
+            }
+            _loopTask = Task.Run(() => RunLoopAsync(token), token);
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        CancellationTokenSource? cts;
+        Task? loopTask;
+        WinEventTrigger? winEvents;
+        lock (_lifecycleLock)
+        {
+            cts = _cts;
+            loopTask = _loopTask;
+            winEvents = _winEvents;
+            _cts = null;
+            _loopTask = null;
+            _winEvents = null;
+        }
+
+        try { winEvents?.Dispose(); } catch { }
+
+        if (cts is null)
+            return;
+
+        try
+        {
+            await cts.CancelAsync();
+        }
+        catch (ObjectDisposedException) { }
+
+        if (loopTask is not null)
+        {
+            try { await loopTask; }
+            catch (OperationCanceledException) { }
+        }
+
+        try { cts.Dispose(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void OnWinEventWindowActivity(nint rootHwnd)
+    {
+        if (rootHwnd == 0)
+            return;
+
+        var shouldWake = false;
+        lock (_pendingLock)
+        {
+            if (_pendingHwnds.Count < MaxPendingHwnds && _pendingHwnds.Add(rootHwnd))
+                shouldWake = true;
+        }
+
+        if (shouldWake && _wakeSignal.CurrentCount == 0)
+        {
+            try { _wakeSignal.Release(); }
+            catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private List<nint> DrainPendingHwnds()
+    {
+        lock (_pendingLock)
+        {
+            if (_pendingHwnds.Count == 0)
+                return [];
+            var batch = new List<nint>(_pendingHwnds);
+            _pendingHwnds.Clear();
+            return batch;
+        }
+    }
+
+    private async Task RunLoopAsync(CancellationToken token)
+    {
+        var lastFullWindowScan = DateTimeOffset.MinValue;
+        var lastBlockScan = DateTimeOffset.MinValue;
+
+        while (!token.IsCancellationRequested)
+        {
+            var settings = _settingsProvider();
+            var windowIntervalMs = Math.Clamp(settings.ScanIntervalMs, 100, 5000);
+            var blockIntervalMs = _blocker is { HasActiveRules: true }
+                ? Math.Min(200, windowIntervalMs)
+                : windowIntervalMs;
+
+            var dirtyHwnds = DrainPendingHwnds();
+            var now = DateTimeOffset.UtcNow;
+
+            if (settings.ProtectionEnabled)
+            {
+                // 1. Process blocker: runs on its 200ms cadence or immediately when a new window event arrives (50ms min gap).
+                if (_blocker is { HasActiveRules: true } &&
+                    ((now - lastBlockScan).TotalMilliseconds >= blockIntervalMs ||
+                     (dirtyHwnds.Count > 0 && (now - lastBlockScan).TotalMilliseconds >= 50)))
+                {
+                    lastBlockScan = now;
+                    try
+                    {
+                        var blockEvents = _blocker.ScanAndBlockOnce(settings.DryRun, deduplicateDryRun: true);
+                        EmitEvents(blockEvents);
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorOccurred?.Invoke(ex);
+                    }
+                }
+
+                // 2. Full periodic sweep (safety net + closed-window state pruning).
+                if ((now - lastFullWindowScan).TotalMilliseconds >= windowIntervalMs)
+                {
+                    lastFullWindowScan = now;
+                    PruneNonInstallerCooldown();
+                    try
+                    {
+                        var events = _scanner.ScanOnce(settings.DryRun, settings.UserExcludedProcesses);
+                        EmitEvents(events);
+                    }
+                    catch (Exception ex)
+                    {
+                        ErrorOccurred?.Invoke(ex);
+                    }
+
+                    // Also inspect own-process dirty windows when running in WinEvent test mode.
+                    if (_includeOwnProcessInWinEvents && dirtyHwnds.Count > 0)
+                        ScanDirtyWindows(dirtyHwnds, settings);
+                }
+                else if (dirtyHwnds.Count > 0)
+                {
+                    // 3. Fast event-driven targeted scan (~25-50 ms reaction without scanning the whole desktop).
+                    ScanDirtyWindows(dirtyHwnds, settings);
+                }
+            }
+
+            // Compute time until the next scheduled periodic sweep or process-block tick.
+            var afterWork = DateTimeOffset.UtcNow;
+            var msUntilWindow = Math.Max(10, windowIntervalMs - (int)(afterWork - lastFullWindowScan).TotalMilliseconds);
+            var msUntilBlock = _blocker is { HasActiveRules: true }
+                ? Math.Max(10, blockIntervalMs - (int)(afterWork - lastBlockScan).TotalMilliseconds)
+                : msUntilWindow;
+            var waitMs = Math.Min(msUntilWindow, msUntilBlock);
+
+            try
+            {
+                var wokenByEvent = await _wakeSignal.WaitAsync(waitMs, token);
+                if (wokenByEvent)
+                {
+                    // Short coalesce window: batches burst of 10-20 control creation events from one wizard page into a single scan.
+                    await Task.Delay(EventDebounceMs, token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private void ScanDirtyWindows(List<nint> hwnds, AppSettings settings)
+    {
+        var nowTick = Environment.TickCount64;
+        foreach (var hwnd in hwnds)
+        {
+            if (_nonInstallerCooldown.TryGetValue(hwnd, out var cooldownUntil) && nowTick < cooldownUntil)
+                continue;
+
+            try
+            {
+                var events = _scanner.TryScanSingleWindow(hwnd, settings.DryRun, settings.UserExcludedProcesses, out var matchedInstaller);
+                if (!matchedInstaller)
+                    _nonInstallerCooldown[hwnd] = nowTick + NonInstallerCooldownMs;
+                else
+                    _nonInstallerCooldown.Remove(hwnd);
+
+                EmitEvents(events);
+            }
+            catch (Exception ex)
+            {
+                ErrorOccurred?.Invoke(ex);
+            }
+        }
+    }
+
+    private void PruneNonInstallerCooldown()
+    {
+        if (_nonInstallerCooldown.Count == 0)
+            return;
+        var nowTick = Environment.TickCount64;
+        var expired = _nonInstallerCooldown.Where(kv => kv.Value <= nowTick).Select(kv => kv.Key).ToList();
+        foreach (var k in expired)
+            _nonInstallerCooldown.Remove(k);
+    }
+
+    private void EmitEvents(IReadOnlyList<ScanEvent> events)
+    {
+        foreach (var ev in events)
+        {
+            _log.Add(ev);
+            EventDetected?.Invoke(ev);
+        }
+    }
+
+    public void Dispose()
+    {
+        CancellationTokenSource? cts;
+        WinEventTrigger? winEvents;
+        lock (_lifecycleLock)
+        {
+            cts = _cts;
+            winEvents = _winEvents;
+            _cts = null;
+            _loopTask = null;
+            _winEvents = null;
+        }
+        try { winEvents?.Dispose(); } catch { }
+        try { cts?.Cancel(); } catch { }
+        try { cts?.Dispose(); } catch { }
+        try { _wakeSignal.Dispose(); } catch { }
+    }
+}

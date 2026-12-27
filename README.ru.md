@@ -1,4 +1,4 @@
-# UncheckyNg
+# UncheckyNG
 
 [English](README.md) | **Русский**
 
@@ -13,29 +13,29 @@ Clean-room защита установщиков Windows без DLL-инъекц
 - **Умное переключение и предупреждения**:
   - Автоматически снимает галочки навязанных предложений (панели инструментов, рекламные антивирусы, браузеры, стартовые страницы, телеметрия — EN/RU) и переключает `Express / Typical / Быстрая` → `Custom / Выборочная`.
   - **Защита от ложных срабатываний**: не трогает лицензионные соглашения (`EULA`, `Terms of Use`), ярлыки, `PATH`, отрицательные формулировки («Не устанавливать…», `No, thanks`) и собственный бренд установщика.
-  - **Предупреждение при изменении выбора**: если ранее снятую галочку снова отметили или переключили `Custom` обратно на `Typical / Express`, UncheckyNg показывает одно системное уведомление Windows (клик по уведомлению сразу возвращает безопасный выбор, а закрытие `×` оставляет решение пользователя — без бесконечной «борьбы» и перекрывающихся окон).
+  - **Предупреждение при изменении выбора**: если ранее снятую галочку снова отметили или переключили `Custom` обратно на `Typical / Express`, UncheckyNG показывает одно системное уведомление Windows (клик по уведомлению сразу возвращает безопасный выбор, а закрытие `×` оставляет решение пользователя — без бесконечной «борьбы» и перекрывающихся окон).
 - **Вкладка «Блокировки» (нефиксированные имена `.exe` и `.msi`)**:
-  - Блокировка нежелательных установщиков и приложений средствами самого UncheckyNg (встроенные правила: **Yandex**, **MAX**, **360 Total Security / 360 Secure Browser** + добавление любых `.exe`/`.msi`).
+  - Блокировка нежелательных установщиков и приложений средствами самого UncheckyNG (встроенные правила: **Yandex**, **MAX**, **360 Total Security / 360 Secure Browser** + добавление любых `.exe`/`.msi`).
   - Поддержка **масок (`*`, `?`)** в именах процессов и **распознавания переименованных `.exe`** по PE-метаданным (`OriginalFilename`, `ProductName`, `CompanyName`) и цифровой подписи Authenticode (`crypt32.dll`, без сетевых запросов).
   - Встроенный очиститель устаревших системных блокировок Windows (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
 - **Переключатель UAC (администратор по умолчанию), быстрое открытие и надёжный автозапуск**:
   - По умолчанию при новом запуске программа сразу запрашивает права администратора (UAC), но это можно в любой момент включить/отключить в **«Настройках» → «Запрашивать права администратора (UAC) по умолчанию»**.
-  - Если UncheckyNg уже работает в трее, одиночный левый клик по значку в трее или запуск через ярлык на рабочем столе / в «Пуске» сразу открывает окно поверх остальных окон **без повторного UAC**.
+  - Если UncheckyNG уже работает в трее, одиночный левый клик по значку в трее или запуск через ярлык на рабочем столе / в «Пуске» сразу открывает окно поверх остальных окон **без повторного UAC**.
   - Автозапуск при входе в систему в режиме администратора регистрируется через задачу Планировщика Windows с UTF-16 XML (`HighestAvailable`, работает и от батареи, без ограничения в 72 часа, задержка старта проводника + `ChangeWindowMessageFilterEx` для `TaskbarCreated`), поэтому после перезагрузки Windows программа стартует **без окна UAC** (а при выключенном UAC использует обычный `HKCU\Run`).
 - **Опциональная блокировка `hosts`**:
   - Блок `# unchecky_ng_begin` ... `# unchecky_ng_end` (37 рекламных/бандл-CDN доменов) с автоматической резервной копией `hosts.unchecky_ng.bak` и безопасной записью на месте.
 - **Полная локализация на все 32 языка из оригинального Unchecky**:
   - Встроенные переводы на все **32** языка оригинала (`Русский`, `English`, `Українська`, `Deutsch`, `Français`, `Español`, `Italiano`, `Português (Brasil/Portugal)`, `Polski`, `Nederlands`, `Čeština`, `Dansk`, `Svenska`, `Norsk bokmål`, `Suomi`, `Magyar`, `Română`, `Hrvatski`, `Català`, `Български`, `Eesti`, `Lietuvių`, `Ελληνικά`, `Türkçe`, `עברית` с поддержкой RTL, `Bahasa Indonesia`, `Tiếng Việt`, `日本語`, `한국어`, `简体中文`, `繁體中文`) с автоопределением языка Windows, мгновенным переключением на лету, мультиязычными правилами установщиков и 23 языками в установщике Inno Setup.
 - **Автопроверка обновлений с автоскачиванием и проверкой SHA-256**:
-  - При запуске (отключается в «Настройках») или по кнопке «Проверить обновления» (в «Настройках» и меню трея) проверяет последний релиз на GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`), уведомляет в трее при выходе новой версии, скачивает `UncheckyNg_Setup.exe` и обязательно сверяет его **SHA-256** с файлом `SHA256SUMS.txt` из того же релиза перед запуском установщика (при несовпадении файл сразу удаляется).
+  - При запуске (отключается в «Настройках») или по кнопке «Проверить обновления» (в «Настройках» и меню трея) проверяет последний релиз на GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`), уведомляет в трее при выходе новой версии, скачивает `UncheckyNG_Setup.exe` и обязательно сверяет его **SHA-256** с файлом `SHA256SUMS.txt` из того же релиза перед запуском установщика (при несовпадении файл сразу удаляется).
 - **Стандартный нативный установщик Inno Setup 6 с автопроверкой и загрузкой `.NET 10 Runtime`**:
-  - `UncheckyNg_Setup.exe` собран как стандартный нативный Win32-установщик **Inno Setup 6** (запускается на чистой Windows 10/11 без `.NET 10`, автоматически проверяет наличие **Microsoft .NET 10 Desktop Runtime (x64)** и при необходимости скачивает/устанавливает его с официального сервера Microsoft; поддерживает тихий режим `/VERYSILENT` и штатное удаление Windows).
+  - `UncheckyNG_Setup.exe` собран как стандартный нативный Win32-установщик **Inno Setup 6** (запускается на чистой Windows 10/11 без `.NET 10`, автоматически проверяет наличие **Microsoft .NET 10 Desktop Runtime (x64)** и при необходимости скачивает/устанавливает его с официального сервера Microsoft; поддерживает тихий режим `/VERYSILENT` и штатное удаление Windows).
 
 ---
 
 ## Скачать
 
-Готовый установщик **`UncheckyNg_Setup.exe`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
+Готовый установщик **`UncheckyNG_Setup.exe`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
 Требуется Windows 10/11 (x64). Если [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) не установлен, установщик автоматически скачает, проверит подпись и установит его с официального сервера Microsoft.
 
@@ -43,13 +43,13 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 ## Структура проекта
 
-- `src/UncheckyNg.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), модуль обновлений (`UpdateChecker`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
-- `src/UncheckyNg.App` — GUI в системном трее (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 встроенных языковых файла `Locales/*.json`) и CLI-режимы.
-- `installer/UncheckyNg.iss` — скрипт нативного Win32-установщика **Inno Setup 6** (23 языка мастера установки + автоопределение всех 32 языков приложения, автопроверка и загрузка `.NET 10 Desktop Runtime` x64, штатное удаление).
+- `src/UncheckyNG.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), модуль обновлений (`UpdateChecker`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
+- `src/UncheckyNG.App` — GUI в системном трее (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 встроенных языковых файла `Locales/*.json`) и CLI-режимы.
+- `installer/UncheckyNG.iss` — скрипт нативного Win32-установщика **Inno Setup 6** (23 языка мастера установки + автоопределение всех 32 языков приложения, автопроверка и загрузка `.NET 10 Desktop Runtime` x64, штатное удаление).
 - `.github/workflows/release.yml` — GitHub Actions пайплайн сборки, тестов, подписи через SignPath Foundation и публикации релизов по тегам `v*`.
-- `src/UncheckyNg.Setup` — библиотека установки и тестовый модуль (`SetupEngine`).
-- `src/UncheckyNg.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
-- `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNg_Setup.exe`.
+- `src/UncheckyNG.Setup` — библиотека установки и тестовый модуль (`SetupEngine`).
+- `src/UncheckyNG.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
+- `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNG_Setup.exe`.
 - `rules.default.json` — эталонная копия встроенных правил.
 
 ---
@@ -60,30 +60,30 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 ```powershell
 # Сборка решения
-dotnet build UncheckyNg.slnx -c Release
+dotnet build UncheckyNG.slnx -c Release
 
 # Запуск всех тестов (32 теста: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC-манифест / UpdateChecker SHA-256 / открытие из трея и ярлыка / renamed .exe / 32 языка)
-dotnet run --project src\UncheckyNg.Tests -c Release
+dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Сборка нативного установщика Inno Setup 6 (требуется Inno Setup 6: winget install JRSoftware.InnoSetup)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
 
 # Тихая установка / удаление (Inno Setup)
-.\release\UncheckyNg_Setup.exe /VERYSILENT /NORESTART
-.\release\UncheckyNg_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNg" /TASKS="desktopicon,autostart,hostsblock"
-"C:\Program Files\UncheckyNg\unins000.exe" /VERYSILENT /NORESTART
+.\release\UncheckyNG_Setup.exe /VERYSILENT /NORESTART
+.\release\UncheckyNG_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNG" /TASKS="desktopicon,autostart,hostsblock"
+"C:\Program Files\UncheckyNG\unins000.exe" /VERYSILENT /NORESTART
 
 # Запуск GUI из исходников
-dotnet run --project src\UncheckyNg.App -c Release
+dotnet run --project src\UncheckyNG.App -c Release
 
 # CLI-режимы
-UncheckyNg.exe --help
-UncheckyNg.exe --scan-once --dry-run
-UncheckyNg.exe --watch
-UncheckyNg.exe --hosts-status
-UncheckyNg.exe --blocks-status
-UncheckyNg.exe --remove-system-blocks
-UncheckyNg.exe --export-rules
+UncheckyNG.exe --help
+UncheckyNG.exe --scan-once --dry-run
+UncheckyNG.exe --watch
+UncheckyNG.exe --hosts-status
+UncheckyNG.exe --blocks-status
+UncheckyNG.exe --remove-system-blocks
+UncheckyNG.exe --export-rules
 ```
 
 ---

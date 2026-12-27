@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '1.0.4',
+    [string]$Version = '1.0.5',
     [switch]$SelfContained,
     [switch]$NoRestore,
     [switch]$PublishOnly,
@@ -79,12 +79,12 @@ function Invoke-LocalCodeSign([string[]]$Files) {
 }
 
 if (-not $SkipPublish) {
-    Write-Host "=== 1/2 Publishing UncheckyNg.App (win-x64, standard multi-file, self-contained=$scFlag) ==="
+    Write-Host "=== 1/2 Publishing UncheckyNG.App (win-x64, standard multi-file, self-contained=$scFlag) ==="
     if (Test-Path $payloadDir) { Remove-Item -Recurse -Force $payloadDir }
     New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
 
     $appArgs = @(
-        'publish', 'src\UncheckyNg.App\UncheckyNg.App.csproj',
+        'publish', 'src\UncheckyNG.App\UncheckyNG.App.csproj',
         '-c', 'Release',
         '-r', 'win-x64',
         '--self-contained', $scFlag,
@@ -95,7 +95,7 @@ if (-not $SkipPublish) {
         '-o', $payloadDir
     ) + $extraArgs
     & dotnet @appArgs
-    if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNg.App (exit $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNG.App (exit $LASTEXITCODE)" }
 
     Copy-Item -Force (Join-Path $root 'rules.default.json') (Join-Path $payloadDir 'rules.default.json')
     Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $payloadDir 'README.md')
@@ -105,9 +105,9 @@ if (-not $SkipPublish) {
     }
 
     Invoke-LocalCodeSign @(
-        (Join-Path $payloadDir 'UncheckyNg.exe'),
-        (Join-Path $payloadDir 'UncheckyNg.dll'),
-        (Join-Path $payloadDir 'UncheckyNg.Core.dll')
+        (Join-Path $payloadDir 'UncheckyNG.exe'),
+        (Join-Path $payloadDir 'UncheckyNG.dll'),
+        (Join-Path $payloadDir 'UncheckyNG.Core.dll')
     )
 }
 
@@ -116,7 +116,7 @@ if ($PublishOnly) {
     exit 0
 }
 
-Write-Host "=== 2/2 Compiling native Inno Setup 6 installer (release\UncheckyNg_Setup.exe) ==="
+Write-Host "=== 2/2 Compiling native Inno Setup 6 installer (release\UncheckyNG_Setup.exe) ==="
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 
 $isccCandidates = @(
@@ -131,14 +131,14 @@ if (-not $iscc) {
 }
 
 if (-not $iscc) {
-    throw "Inno Setup 6 (ISCC.exe) was not found. Install it via 'winget install JRSoftware.InnoSetup' (see installer/UncheckyNg.iss)."
+    throw "Inno Setup 6 (ISCC.exe) was not found. Install it via 'winget install JRSoftware.InnoSetup' (see installer/UncheckyNG.iss)."
 }
 
-$issPath = Join-Path $root 'installer\UncheckyNg.iss'
+$issPath = Join-Path $root 'installer\UncheckyNG.iss'
 & $iscc "/DMyAppVersion=$Version" $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed (exit $LASTEXITCODE)" }
 
-$setupExe = Join-Path $releaseDir 'UncheckyNg_Setup.exe'
+$setupExe = Join-Path $releaseDir 'UncheckyNG_Setup.exe'
 Invoke-LocalCodeSign @($setupExe)
 
 $fi = Get-Item $setupExe

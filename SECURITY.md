@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release of UncheckyNg is actively supported with security updates.
+Only the latest release of UncheckyNG is actively supported with security updates.
 
 ## Reporting a Vulnerability
 
@@ -10,7 +10,7 @@ Please report security vulnerabilities privately via GitHub Security Advisories 
 
 ## Architecture Security Guarantees
 
-- **No DLL injection or global hooks**: UncheckyNg never injects code into other processes (`SetWindowsHookEx`, `CreateRemoteThread`, etc.).
+- **No DLL injection or global hooks**: UncheckyNG never injects code into other processes (`SetWindowsHookEx`, `CreateRemoteThread`, etc.).
 - **Zero third-party NuGet dependencies**: Built solely on the standard .NET 10 Windows Desktop SDK.
 - **Zero telemetry**: No outbound network traffic from the running application.
 - **Verifiable builds**: Official release binaries are built directly from public source on GitHub Actions and published with SHA-256 checksums.

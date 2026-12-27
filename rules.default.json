@@ -57,11 +57,11 @@
     "updater"
   ],
   "excludedProcesses": [
-    "UncheckyNg",
-    "UncheckyNg.App",
-    "UncheckyNg.Setup",
-    "UncheckyNg_Setup",
-    "UncheckyNg.Tests",
+    "UncheckyNG",
+    "UncheckyNG.App",
+    "UncheckyNG.Setup",
+    "UncheckyNG_Setup",
+    "UncheckyNG.Tests",
     "explorer",
     "devenv",
     "Code",
