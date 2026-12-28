@@ -72,7 +72,7 @@ public static class Program
         try
         {
             ApplicationConfiguration.Initialize();
-            using var form = new MainForm(startMinimized);
+            using var form = new MainForm(startMinimized, enableStartupBackgroundTasks: true);
             using var activator = new SingleInstanceActivator(() =>
             {
                 try

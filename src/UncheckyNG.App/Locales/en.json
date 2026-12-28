@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verified! Launching installer...",
   "UpdateChecksumMismatchFormat": "Security check failed! SHA-256 checksum mismatch — the downloaded file has been deleted.\r\n\r\nExpected: {0}\r\nActual: {1}",
   "UpdateDownloadFailedFormat": "Update download failed:\r\n{0}",
-  "ChkRunAsAdmin": "Request Administrator privileges (UAC) by default"
+  "ChkRunAsAdmin": "Request Administrator privileges (UAC) by default",
+  "ChkAutoRemoveBlocked": "Automatically remove blocked software and installers from PC",
+  "BlocksRemoveNow": "Find and remove now",
+  "BlocksRemovingNow": "Searching and removing...",
+  "BlocksRemoveConfirm": "UncheckyNG will permanently uninstall enabled blocked software and permanently delete its folders and installer files (.exe / .msi).\r\n\r\nContinue?",
+  "BlocksRemoveNoneFound": "No installed blocked software or installer files were found on this PC (clean).",
+  "BlocksRemoveDoneFormat": "Removal complete.\r\nUninstalled apps: {0}\r\nDeleted files/folders: {1}\r\nCleaned autostart/shortcuts: {2}\r\nScheduled on reboot (locked): {3}",
+  "BlocksRemoveDryRunFormat": "Dry-run scan complete (nothing deleted).\r\nFound apps: {0}\r\nFound files/folders: {1}\r\nFound autostart/shortcuts: {2}",
+  "ActionRemoveApp": "Removed app",
+  "BalloonRemoved": "Removed blocked software: "
 }

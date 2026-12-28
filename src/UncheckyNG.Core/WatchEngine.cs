@@ -19,7 +19,9 @@ public sealed class WatchEngine : IDisposable
     private readonly Lock _pendingLock = new();
     private readonly HashSet<nint> _pendingHwnds = [];
     private readonly Dictionary<nint, long> _nonInstallerCooldown = [];
+    private readonly Dictionary<string, long> _removalCooldown = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
+    private const int RuleRemovalCooldownMs = 30_000;
 
     public event Action<ScanEvent>? EventDetected;
     public event Action<Exception>? ErrorOccurred;
@@ -165,6 +167,8 @@ public sealed class WatchEngine : IDisposable
                     {
                         var blockEvents = _blocker.ScanAndBlockOnce(settings.DryRun, deduplicateDryRun: true);
                         EmitEvents(blockEvents);
+                        if (settings.AutoRemoveBlockedApps && !settings.DryRun && blockEvents.Count > 0)
+                            ScheduleAutoRemovalForBlockedEvents(blockEvents, token);
                     }
                     catch (Exception ex)
                     {
@@ -263,6 +267,62 @@ public sealed class WatchEngine : IDisposable
         {
             _log.Add(ev);
             EventDetected?.Invoke(ev);
+        }
+    }
+
+    private void ScheduleAutoRemovalForBlockedEvents(IReadOnlyList<ScanEvent> blockEvents, CancellationToken token)
+    {
+        if (_blocker is null)
+            return;
+
+        var nowTick = Environment.TickCount64;
+        foreach (var ev in blockEvents)
+        {
+            if (ev.Action != ControlAction.BlockProcess || ev.DryRun || string.IsNullOrWhiteSpace(ev.MatchedRuleId))
+                continue;
+            // Run removal both when termination succeeded AND when elevated against a Windows service process
+            // (so BlockedAppRemover can stop & delete the Windows Service + Scheduled Tasks first!).
+            if (!ev.Applied && !ProcessPrivilegeHelper.IsCurrentProcessElevated)
+                continue;
+
+            var rule = _blocker.FindActiveRuleById(ev.MatchedRuleId);
+            if (rule is null)
+                continue;
+
+            var dedupKey = $"{rule.Id}|{ev.TargetImagePath ?? ""}|{ev.TargetMsiPath ?? ""}";
+            lock (_pendingLock)
+            {
+                if (_removalCooldown.TryGetValue(dedupKey, out var until) && nowTick < until)
+                    continue;
+                _removalCooldown[dedupKey] = nowTick + RuleRemovalCooldownMs;
+            }
+
+            var capturedRule = rule;
+            var exePath = ev.TargetImagePath;
+            var msiPath = ev.TargetMsiPath;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(300, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested)
+                        return;
+
+                    var report = BlockedAppRemover.RemoveForRule(
+                        capturedRule,
+                        blockedExePath: exePath,
+                        blockedMsiPath: msiPath,
+                        dryRun: false);
+
+                    if (report.Events.Count > 0)
+                        EmitEvents(report.Events);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    ErrorOccurred?.Invoke(ex);
+                }
+            }, token);
         }
     }
 

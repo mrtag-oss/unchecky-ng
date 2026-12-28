@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 vérifiée ! Lancement de l'installeur...",
   "UpdateChecksumMismatchFormat": "Échec de la vérification de sécurité ! La somme SHA-256 ne correspond pas — le fichier téléchargé a été supprimé.\r\n\r\nAttendue : {0}\r\nObtenue : {1}",
   "UpdateDownloadFailedFormat": "Échec du téléchargement de la mise à jour :\r\n{0}",
-  "ChkRunAsAdmin": "Demander les droits d'administrateur (UAC) par défaut"
+  "ChkRunAsAdmin": "Demander les droits d'administrateur (UAC) par défaut",
+  "ChkAutoRemoveBlocked": "Supprimer automatiquement du PC les logiciels et installeurs bloqués",
+  "BlocksRemoveNow": "Rechercher et supprimer maintenant",
+  "BlocksRemovingNow": "Recherche et suppression...",
+  "BlocksRemoveConfirm": "UncheckyNG désinstallera définitivement les logiciels bloqués activés et supprimera définitivement leurs dossiers et fichiers d'installation (.exe / .msi).\r\n\r\nContinuer ?",
+  "BlocksRemoveNoneFound": "Aucun logiciel ou installeur bloqué n'a été trouvé sur ce PC (propre).",
+  "BlocksRemoveDoneFormat": "Suppression terminée.\r\nApplications désinstallées : {0}\r\nFichiers/dossiers supprimés : {1}\r\nDémarrages/raccourcis nettoyés : {2}\r\nPlanifiés au redémarrage (verrouillés) : {3}",
+  "BlocksRemoveDryRunFormat": "Analyse à blanc terminée (rien n'a été supprimé).\r\nApplications trouvées : {0}\r\nFichiers/dossiers trouvés : {1}\r\nDémarrages/raccourcis trouvés : {2}",
+  "ActionRemoveApp": "Application supprimée",
+  "BalloonRemoved": "Logiciel bloqué supprimé : "
 }

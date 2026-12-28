@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 hitelesítve! Telepítő indítása...",
   "UpdateChecksumMismatchFormat": "Biztonsági ellenőrzés sikertelen! Az SHA-256 nem egyezik — a letöltött fájl törölve lett.\r\n\r\nElvárt: {0}\r\nTényleges: {1}",
   "UpdateDownloadFailedFormat": "A frissítés letöltése sikertelen:\r\n{0}",
-  "ChkRunAsAdmin": "Rendszergazdai jogosultság (UAC) kérése alapértelmezés szerint"
+  "ChkRunAsAdmin": "Rendszergazdai jogosultság (UAC) kérése alapértelmezés szerint",
+  "ChkAutoRemoveBlocked": "Blokkolt szoftverek és telepítők automatikus eltávolítása a gépről",
+  "BlocksRemoveNow": "Keresés és eltávolítás most",
+  "BlocksRemovingNow": "Keresés és eltávolítás...",
+  "BlocksRemoveConfirm": "Az UncheckyNG véglegesen eltávolítja az engedélyezett blokkolt szoftvereket, és véglegesen törli azok mappáit és telepítőfájljait (.exe / .msi).\r\n\r\nFolytatja?",
+  "BlocksRemoveNoneFound": "Nem található telepített blokkolt szoftver vagy telepítőfájl ezen a számítógépen (tiszta).",
+  "BlocksRemoveDoneFormat": "Eltávolítás kész.\r\nEltávolított alkalmazások: {0}\r\nTörölt fájlok/mappák: {1}\r\nTisztított automatikus indítás/parancsikonok: {2}\r\nÚjraindításkor törlendő (zárolt): {3}",
+  "BlocksRemoveDryRunFormat": "Próbavizsgálat kész (semmi sem lett törölve).\r\nTalált alkalmazások: {0}\r\nTalált fájlok/mappák: {1}\r\nTalált automatikus indítás/parancsikonok: {2}",
+  "ActionRemoveApp": "Alkalmazás eltávolítva",
+  "BalloonRemoved": "Blokkolt szoftver eltávolítva: "
 }

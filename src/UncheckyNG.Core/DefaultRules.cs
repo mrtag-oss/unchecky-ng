@@ -2,7 +2,7 @@ namespace UncheckyNG.Core;
 
 public static class DefaultRules
 {
-    public const int CurrentSchemaVersion = 9;
+    public const int CurrentSchemaVersion = 10;
 
     public static RulesConfig Create() => new()
     {
@@ -400,7 +400,8 @@ public static class DefaultRules
                     @"\AppData\Local\Yandex\",
                     @"\Yandex\YandexBrowser\",
                     @"\Program Files\Yandex\",
-                    @"\Program Files (x86)\Yandex\"
+                    @"\Program Files (x86)\Yandex\",
+                    @"\ProgramData\Yandex\"
                 ],
                 CommandLinePatterns = [],
                 WindowTitlePatterns = [],

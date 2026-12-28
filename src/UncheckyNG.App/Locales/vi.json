@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "Đã xác minh SHA-256! Đang mở trình cài đặt...",
   "UpdateChecksumMismatchFormat": "Kiểm tra bảo mật thất bại! Mã SHA-256 không khớp — tệp đã tải về đã bị xóa.\r\n\r\nMong đợi: {0}\r\nThực tế: {1}",
   "UpdateDownloadFailedFormat": "Tải bản cập nhật thất bại:\r\n{0}",
-  "ChkRunAsAdmin": "Mặc định yêu cầu quyền quản trị viên (UAC)"
+  "ChkRunAsAdmin": "Mặc định yêu cầu quyền quản trị viên (UAC)",
+  "ChkAutoRemoveBlocked": "Tự động gỡ bỏ phần mềm và trình cài đặt bị chặn khỏi máy tính",
+  "BlocksRemoveNow": "Tìm và xóa ngay",
+  "BlocksRemovingNow": "Đang tìm và xóa...",
+  "BlocksRemoveConfirm": "UncheckyNG sẽ gỡ cài đặt vĩnh viễn phần mềm bị chặn đang bật và xóa vĩnh viễn các thư mục cũng như tệp cài đặt (.exe / .msi) của chúng.\r\n\r\nTiếp tục?",
+  "BlocksRemoveNoneFound": "Không tìm thấy phần mềm hoặc tệp cài đặt bị chặn nào trên máy tính này (sạch).",
+  "BlocksRemoveDoneFormat": "Hoàn tất gỡ bỏ.\r\nỨng dụng đã gỡ: {0}\r\nTệp/thư mục đã xóa: {1}\r\nKhởi động cùng Windows/lối tắt đã dọn: {2}\r\nHẹn xóa khi khởi động lại (đang bị khóa): {3}",
+  "BlocksRemoveDryRunFormat": "Quét thử hoàn tất (không xóa gì).\r\nỨng dụng tìm thấy: {0}\r\nTệp/thư mục tìm thấy: {1}\r\nKhởi động cùng Windows/lối tắt tìm thấy: {2}",
+  "ActionRemoveApp": "Đã gỡ ứng dụng",
+  "BalloonRemoved": "Đã xóa phần mềm bị chặn: "
 }

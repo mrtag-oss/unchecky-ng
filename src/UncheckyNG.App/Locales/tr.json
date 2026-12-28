@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 doğrulandı! Kurulum başlatılıyor...",
   "UpdateChecksumMismatchFormat": "Güvenlik doğrulaması başarısız! SHA-256 eşleşmedi — indirilen dosya silindi.\r\n\r\nBeklenen: {0}\r\nGerçek: {1}",
   "UpdateDownloadFailedFormat": "Güncelleme indirilemedi:\r\n{0}",
-  "ChkRunAsAdmin": "Varsayılan olarak yönetici izinleri (UAC) iste"
+  "ChkRunAsAdmin": "Varsayılan olarak yönetici izinleri (UAC) iste",
+  "ChkAutoRemoveBlocked": "Engellenen yazılımları ve kurulum dosyalarını bilgisayardan otomatik kaldır",
+  "BlocksRemoveNow": "Şimdi bul ve kaldır",
+  "BlocksRemovingNow": "Aranıyor ve kaldırılıyor...",
+  "BlocksRemoveConfirm": "UncheckyNG etkinleştirilmiş engellenen yazılımları kalıcı olarak kaldıracak ve klasörleri ile kurulum dosyalarını (.exe / .msi) kalıcı olarak silecektir.\r\n\r\nDevam edilsin mi?",
+  "BlocksRemoveNoneFound": "Bu bilgisayarda yüklü engellenen yazılım veya kurulum dosyası bulunamadı (temiz).",
+  "BlocksRemoveDoneFormat": "Kaldırma tamamlandı.\r\nKaldırılan uygulamalar: {0}\r\nSilinen dosya/klasörler: {1}\r\nTemizlenen başlangıç/kısayollar: {2}\r\nYeniden başlatmada silinecek (kilitli): {3}",
+  "BlocksRemoveDryRunFormat": "Deneme taraması tamamlandı (hiçbir şey silinmedi).\r\nBulunan uygulamalar: {0}\r\nBulunan dosya/klasörler: {1}\r\nBulunan başlangıç/kısayollar: {2}",
+  "ActionRemoveApp": "Uygulama kaldırıldı",
+  "BalloonRemoved": "Engellenen yazılım kaldırıldı: "
 }

@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 terverifikasi! Menjalankan pemasang...",
   "UpdateChecksumMismatchFormat": "Pemeriksaan keamanan gagal! Checksum SHA-256 tidak cocok — berkas yang diunduh telah dihapus.\r\n\r\nDiharapkan: {0}\r\nAktual: {1}",
   "UpdateDownloadFailedFormat": "Gagal mengunduh pembaruan:\r\n{0}",
-  "ChkRunAsAdmin": "Minta hak administrator (UAC) secara default"
+  "ChkRunAsAdmin": "Minta hak administrator (UAC) secara default",
+  "ChkAutoRemoveBlocked": "Hapus otomatis perangkat lunak dan pemasang yang diblokir dari PC",
+  "BlocksRemoveNow": "Cari dan hapus sekarang",
+  "BlocksRemovingNow": "Mencari dan menghapus...",
+  "BlocksRemoveConfirm": "UncheckyNG akan mencopot pemasangan perangkat lunak yang diblokir secara permanen dan menghapus permanen folder serta file pemasangnya (.exe / .msi).\r\n\r\nLanjutkan?",
+  "BlocksRemoveNoneFound": "Tidak ada perangkat lunak atau file pemasang yang diblokir ditemukan di PC ini (bersih).",
+  "BlocksRemoveDoneFormat": "Penghapusan selesai.\r\nAplikasi dicopot: {0}\r\nFile/folder dihapus: {1}\r\nAutostart/pintasan dibersihkan: {2}\r\nDijadwalkan saat mulai ulang (terkunci): {3}",
+  "BlocksRemoveDryRunFormat": "Pemindaian simulasi selesai (tidak ada yang dihapus).\r\nAplikasi ditemukan: {0}\r\nFile/folder ditemukan: {1}\r\nAutostart/pintasan ditemukan: {2}",
+  "ActionRemoveApp": "Aplikasi dihapus",
+  "BalloonRemoved": "Perangkat lunak diblokir dihapus: "
 }

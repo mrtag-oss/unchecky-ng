@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "¡SHA-256 verificada! Iniciando instalador...",
   "UpdateChecksumMismatchFormat": "¡Error de seguridad! La suma SHA-256 no coincide — el archivo descargado ha sido eliminado.\r\n\r\nEsperada: {0}\r\nObtenida: {1}",
   "UpdateDownloadFailedFormat": "Error al descargar la actualización:\r\n{0}",
-  "ChkRunAsAdmin": "Solicitar privilegios de administrador (UAC) de forma predeterminada"
+  "ChkRunAsAdmin": "Solicitar privilegios de administrador (UAC) de forma predeterminada",
+  "ChkAutoRemoveBlocked": "Eliminar automáticamente del PC el software e instaladores bloqueados",
+  "BlocksRemoveNow": "Buscar y eliminar ahora",
+  "BlocksRemovingNow": "Buscando y eliminando...",
+  "BlocksRemoveConfirm": "UncheckyNG desinstalará permanentemente el software bloqueado activado y eliminará de forma permanente sus carpetas y archivos instaladores (.exe / .msi).\r\n\r\n¿Continuar?",
+  "BlocksRemoveNoneFound": "No se encontró software ni instaladores bloqueados en este PC (limpio).",
+  "BlocksRemoveDoneFormat": "Eliminación completada.\r\nAplicaciones desinstaladas: {0}\r\nArchivos/carpetas eliminados: {1}\r\nInicio automático/accesos directos limpiados: {2}\r\nProgramados al reiniciar (bloqueados): {3}",
+  "BlocksRemoveDryRunFormat": "Análisis de prueba completado (no se eliminó nada).\r\nAplicaciones encontradas: {0}\r\nArchivos/carpetas encontrados: {1}\r\nInicio automático/accesos directos encontrados: {2}",
+  "ActionRemoveApp": "App eliminada",
+  "BalloonRemoved": "Software bloqueado eliminado: "
 }

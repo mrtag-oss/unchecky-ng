@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verificada! Iniciant l'instal·lador...",
   "UpdateChecksumMismatchFormat": "Ha fallat la comprovació de seguretat! La suma SHA-256 no coincideix — el fitxer baixat s'ha eliminat.\r\n\r\nEsperada: {0}\r\nActual: {1}",
   "UpdateDownloadFailedFormat": "Ha fallat la baixada de l'actualització:\r\n{0}",
-  "ChkRunAsAdmin": "Sol·licita privilegis d'administrador (UAC) per defecte"
+  "ChkRunAsAdmin": "Sol·licita privilegis d'administrador (UAC) per defecte",
+  "ChkAutoRemoveBlocked": "Elimina automàticament del PC el programari i instal·ladors bloquejats",
+  "BlocksRemoveNow": "Cerca i elimina ara",
+  "BlocksRemovingNow": "Cercant i eliminant...",
+  "BlocksRemoveConfirm": "UncheckyNG desinstal·larà permanentment el programari bloquejat activat i n'eliminarà les carpetes i fitxers d'instal·lació (.exe / .msi).\r\n\r\nVoleu continuar?",
+  "BlocksRemoveNoneFound": "No s'ha trobat cap programari o instal·lador bloquejat en aquest PC (net).",
+  "BlocksRemoveDoneFormat": "Eliminació completada.\r\nAplicacions desinstal·lades: {0}\r\nFitxers/carpetes eliminats: {1}\r\nInici automàtic/dreceres netejats: {2}\r\nProgramats al reinici (bloquejats): {3}",
+  "BlocksRemoveDryRunFormat": "Anàlisi de prova completada (no s'ha eliminat res).\r\nAplicacions trobades: {0}\r\nFitxers/carpetes trobats: {1}\r\nInici automàtic/dreceres trobats: {2}",
+  "ActionRemoveApp": "Aplicació eliminada",
+  "BalloonRemoved": "Programari bloquejat eliminat: "
 }

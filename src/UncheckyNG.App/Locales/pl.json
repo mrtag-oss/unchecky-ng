@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 zweryfikowana! Uruchamianie instalatora...",
   "UpdateChecksumMismatchFormat": "Weryfikacja bezpieczeństwa nie powiodła się! Suma SHA-256 nie zgadza się — pobrany plik został usunięty.\r\n\r\nOczekiwana: {0}\r\nRzeczywista: {1}",
   "UpdateDownloadFailedFormat": "Nie udało się pobrać aktualizacji:\r\n{0}",
-  "ChkRunAsAdmin": "Domyślnie wymagaj uprawnień administratora (UAC)"
+  "ChkRunAsAdmin": "Domyślnie wymagaj uprawnień administratora (UAC)",
+  "ChkAutoRemoveBlocked": "Automatycznie usuwaj zablokowane programy i instalatory z komputera",
+  "BlocksRemoveNow": "Znajdź i usuń teraz",
+  "BlocksRemovingNow": "Wyszukiwanie i usuwanie...",
+  "BlocksRemoveConfirm": "UncheckyNG trwale odinstaluje włączone zablokowane oprogramowanie oraz trwale usunie jego foldery i pliki instalacyjne (.exe / .msi).\r\n\r\nKontynuować?",
+  "BlocksRemoveNoneFound": "Nie znaleziono zainstalowanego zablokowanego oprogramowania ani plików instalacyjnych na tym komputerze (czysto).",
+  "BlocksRemoveDoneFormat": "Usuwanie zakończone.\r\nOdinstalowane aplikacje: {0}\r\nUsunięte pliki/foldery: {1}\r\nWyczyszczone autostart/skróty: {2}\r\nZaplanowane przy restarcie (zablokowane): {3}",
+  "BlocksRemoveDryRunFormat": "Próbne skanowanie zakończone (nic nie usunięto).\r\nZnalezione aplikacje: {0}\r\nZnalezione pliki/foldery: {1}\r\nZnalezione autostart/skróty: {2}",
+  "ActionRemoveApp": "Usunięto aplikację",
+  "BalloonRemoved": "Usunięto zablokowany program: "
 }

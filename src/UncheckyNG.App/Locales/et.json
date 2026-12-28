@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 kinnitatud! Paigaldaja käivitamine...",
   "UpdateChecksumMismatchFormat": "Turvakontroll ebaõnnestus! SHA-256 kontrollsumma ei ühti — allalaaditud fail kustutati.\r\n\r\nOodatud: {0}\r\nTegelik: {1}",
   "UpdateDownloadFailedFormat": "Uuenduse allalaadimine ebaõnnestus:\r\n{0}",
-  "ChkRunAsAdmin": "Taotle vaikimisi administraatori õigusi (UAC)"
+  "ChkRunAsAdmin": "Taotle vaikimisi administraatori õigusi (UAC)",
+  "ChkAutoRemoveBlocked": "Eemalda blokeeritud tarkvara ja paigaldajad arvutist automaatselt",
+  "BlocksRemoveNow": "Otsi ja eemalda kohe",
+  "BlocksRemovingNow": "Otsimine ja eemaldamine...",
+  "BlocksRemoveConfirm": "UncheckyNG desinstallib lubatud blokeeritud tarkvara jäädavalt ning kustutab selle kaustad ja paigaldusfailid (.exe / .msi) jäädavalt.\r\n\r\nKas jätkata?",
+  "BlocksRemoveNoneFound": "Sellest arvutist ei leitud paigaldatud blokeeritud tarkvara ega paigaldajaid (puhas).",
+  "BlocksRemoveDoneFormat": "Eemaldamine lõpetatud.\r\nDesinstallitud rakendusi: {0}\r\nKustutatud faile/kaustu: {1}\r\nPuhastatud automaatkäivitusi/otseteid: {2}\r\nMääratud taaskäivitamisel kustutamiseks (lukus): {3}",
+  "BlocksRemoveDryRunFormat": "Proovikontroll lõpetatud (midagi ei kustutatud).\r\nLeitud rakendusi: {0}\r\nLeitud faile/kaustu: {1}\r\nLeitud automaatkäivitusi/otseteid: {2}",
+  "ActionRemoveApp": "Rakendus eemaldatud",
+  "BalloonRemoved": "Blokeeritud tarkvara eemaldatud: "
 }

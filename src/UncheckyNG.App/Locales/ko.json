@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 검증 완료! 설치 프로그램 실행 중...",
   "UpdateChecksumMismatchFormat": "보안 검사에 실패했습니다! SHA-256 체크섬이 일치하지 않아 다운로드한 파일을 삭제했습니다.\r\n\r\n예상값: {0}\r\n실제값: {1}",
   "UpdateDownloadFailedFormat": "업데이트 다운로드 실패:\r\n{0}",
-  "ChkRunAsAdmin": "기본적으로 관리자 권한(UAC) 요청"
+  "ChkRunAsAdmin": "기본적으로 관리자 권한(UAC) 요청",
+  "ChkAutoRemoveBlocked": "차단된 소프트웨어 및 설치 파일을 PC에서 자동 제거",
+  "BlocksRemoveNow": "지금 찾아서 제거",
+  "BlocksRemovingNow": "검색 및 제거 중...",
+  "BlocksRemoveConfirm": "활성화된 차단 소프트웨어를 영구적으로 제거하고 관련 폴더 및 설치 파일(.exe / .msi)을 영구 삭제합니다.\r\n\r\n계속하시겠습니까?",
+  "BlocksRemoveNoneFound": "이 PC에서 설치된 차단 소프트웨어나 설치 파일이 발견되지 않았습니다 (깨끗함).",
+  "BlocksRemoveDoneFormat": "제거 완료.\r\n제거된 앱: {0}\r\n삭제된 파일/폴더: {1}\r\n정리된 자동 실행/바로 가기: {2}\r\n재부팅 시 삭제 예약(잠김): {3}",
+  "BlocksRemoveDryRunFormat": "테스트 검사 완료(삭제되지 않음).\r\n발견된 앱: {0}\r\n발견된 파일/폴더: {1}\r\n발견된 자동 실행/바로 가기: {2}",
+  "ActionRemoveApp": "앱 제거됨",
+  "BalloonRemoved": "차단된 소프트웨어 제거됨: "
 }

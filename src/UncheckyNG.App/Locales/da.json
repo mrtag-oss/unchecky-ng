@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verificeret! Starter installationsprogram...",
   "UpdateChecksumMismatchFormat": "Sikkerhedstjek mislykkedes! SHA-256-kontrolsummen stemmer ikke overens — den downloadede fil er blevet slettet.\r\n\r\nForventet: {0}\r\nFaktisk: {1}",
   "UpdateDownloadFailedFormat": "Download af opdatering mislykkedes:\r\n{0}",
-  "ChkRunAsAdmin": "Anmod om administratorrettigheder (UAC) som standard"
+  "ChkRunAsAdmin": "Anmod om administratorrettigheder (UAC) som standard",
+  "ChkAutoRemoveBlocked": "Fjern automatisk blokeret software og installationsfiler fra pc'en",
+  "BlocksRemoveNow": "Find og fjern nu",
+  "BlocksRemovingNow": "Søger og fjerner...",
+  "BlocksRemoveConfirm": "UncheckyNG vil afinstallere aktiveret blokeret software permanent og slette tilhørende mapper og installationsfiler (.exe / .msi) permanent.\r\n\r\nFortsæt?",
+  "BlocksRemoveNoneFound": "Der blev ikke fundet nogen installeret blokeret software eller installationsfiler på denne pc (ren).",
+  "BlocksRemoveDoneFormat": "Fjernelse fuldført.\r\nAfinstallerede apps: {0}\r\nSlettede filer/mapper: {1}\r\nRyddet autostart/genveje: {2}\r\nPlanlagt ved genstart (låste): {3}",
+  "BlocksRemoveDryRunFormat": "Testscanning fuldført (intet slettet).\r\nFundne apps: {0}\r\nFundne filer/mapper: {1}\r\nFundne autostart/genveje: {2}",
+  "ActionRemoveApp": "Fjernet app",
+  "BalloonRemoved": "Fjernede blokeret software: "
 }

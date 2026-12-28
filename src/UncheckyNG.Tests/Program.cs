@@ -429,9 +429,10 @@ internal static class Program
             var parsed = JsonSerializer.Deserialize<ScanEvent>(legacyJson);
             AssertTrue(parsed is not null && !parsed.RequiresElevation && parsed.Applied, "Legacy ScanEvent deserializes cleanly");
 
-            // Legacy settings.json missing RunAsAdministrator must default to true (Admin by default)
+            // Legacy settings.json missing RunAsAdministrator / AutoRemoveBlockedApps must default both to true
             var legacySettings = JsonSerializer.Deserialize<AppSettings>("""{"DryRun":false,"Language":"en"}""");
             AssertTrue(legacySettings is not null && legacySettings.RunAsAdministrator, "Legacy settings.json defaults RunAsAdministrator to true");
+            AssertTrue(legacySettings is not null && legacySettings.AutoRemoveBlockedApps, "Legacy settings.json defaults AutoRemoveBlockedApps to true");
         });
 
         Test("Radio button Express -> Custom selection", () =>
@@ -1174,6 +1175,8 @@ internal static class Program
                 _ = string.Format(t.ScanDoneFormat, 3);
                 _ = string.Format(t.BlocksSysFoundHeader, 2);
                 _ = string.Format(t.BlocksSysDoneFormat, 2, 0);
+                _ = string.Format(t.BlocksRemoveDoneFormat, 1, 3, 2, 0);
+                _ = string.Format(t.BlocksRemoveDryRunFormat, 1, 3, 2);
                 _ = string.Format(t.LblVersionFormat, "1.0.3");
                 _ = string.Format(t.UpdateUpToDateFormat, "1.0.3");
                 _ = string.Format(t.UpdateCheckFailedFormat, "HTTP 503");
@@ -1622,6 +1625,137 @@ internal static class Program
             AssertTrue(restoredByShortcutEvent, "Shortcut launch (SingleInstanceActivator) opened hidden MainForm");
             AssertTrue(restoredByTrayClick, "Tray click (ShowAndActivate) restored MainForm after closing to tray");
             AssertTrue(restoredByWmFallback, "WmShowExistingWindow fallback restored hidden MainForm");
+        });
+
+        Test("BlockedAppRemover protects system paths, builds silent uninstall commands, and removes blocked apps/installers cleanly", () =>
+        {
+            // 1. Strict system & root folder protection
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(@"C:\"), "Drive root protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "Windows dir protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32")), "System32 protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Program Files root protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), "UserProfile root protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")), "Downloads root protected");
+            AssertTrue(BlockedAppRemover.IsProtectedDirectory(SettingsStore.GetAppDataDir()), "UncheckyNG data dir protected");
+
+            AssertFalse(BlockedAppRemover.IsSafeToDeleteFile(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "msiexec.exe")), "msiexec.exe never deletable");
+            AssertFalse(BlockedAppRemover.IsSafeToDeleteFile(Path.Combine(AppContext.BaseDirectory, "UncheckyNG.exe")), "UncheckyNG.exe never deletable");
+            AssertFalse(BlockedAppRemover.IsSafeToDeleteFile(@"C:\Users\Public\Documents\notes.txt"), "Non-executable .txt rejected");
+
+            // 2. MSI path extraction & silent uninstaller conversion
+            AssertEq(@"C:\Temp\My Downloads\MAX.msi",
+                BlockedAppRemover.ExtractMsiPathFromCommandLine("""msiexec.exe /i "C:\Temp\My Downloads\MAX.msi" /qn""") ?? "",
+                "Extract quoted MSI path");
+            AssertEq(@"C:\Downloads\MAX.msi",
+                BlockedAppRemover.ExtractMsiPathFromCommandLine(@"msiexec /i C:\Downloads\MAX.msi") ?? "",
+                "Extract unquoted MSI path");
+
+            var msiCmd = BlockedAppRemover.BuildSilentUninstallCommand(null, "MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}");
+            AssertTrue(msiCmd.HasValue && msiCmd.Value.FileName == "msiexec.exe" &&
+                       msiCmd.Value.Arguments == "/X{12345678-1234-1234-1234-1234567890AB} /qn /norestart",
+                "MSI /I converted to silent /X");
+
+            var innoCmd = BlockedAppRemover.BuildSilentUninstallCommand(null, """"C:\Program Files\Demo\unins000.exe"""");
+            AssertTrue(innoCmd.HasValue && innoCmd.Value.Arguments.Contains("/VERYSILENT", StringComparison.OrdinalIgnoreCase),
+                "Inno uninstaller gets /VERYSILENT");
+
+            // 2b. Windows Service / Scheduled Task matching safely catches Yandex service_update.exe and rejects system services
+            var yandexRule = DefaultRules.Create().BlockedApps.First(r => r.Id == "yandex-browser");
+            AssertTrue(
+                BlockedAppRemover.ServiceOrTaskCommandMatchesBlockedRule(
+                    yandexRule,
+                    @"""C:\Program Files (x86)\Yandex\YandexBrowser\24.10.0\service_update.exe"" --run-as-service",
+                    null,
+                    null),
+                "Matches YandexBrowser service_update.exe service ImagePath");
+            AssertTrue(
+                BlockedAppRemover.ServiceOrTaskCommandMatchesBlockedRule(
+                    yandexRule,
+                    @"""C:\ProgramData\Yandex\Updater\service_update.exe"" /service",
+                    null,
+                    null),
+                "Matches ProgramData Yandex service_update.exe");
+            AssertFalse(
+                BlockedAppRemover.ServiceOrTaskCommandMatchesBlockedRule(
+                    yandexRule,
+                    @"C:\Windows\System32\svchost.exe -k netsvcs",
+                    null,
+                    null),
+                "Never matches Windows svchost.exe service");
+            AssertFalse(
+                BlockedAppRemover.ServiceOrTaskCommandMatchesBlockedRule(
+                    yandexRule,
+                    @"\SystemRoot\System32\drivers\afd.sys",
+                    null,
+                    null),
+                "Never matches kernel drivers");
+            AssertFalse(
+                BlockedAppRemover.ServiceOrTaskCommandMatchesBlockedRule(
+                    yandexRule,
+                    @"""C:\Program Files\UncheckyNG\UncheckyNG.exe"" --minimized",
+                    null,
+                    null),
+                "Never matches UncheckyNG own task");
+
+            // 3. Isolated sandbox dry-run vs permanent live removal
+            var sandbox = Path.Combine(Path.GetTempPath(), $"UncheckyNGRemoveTest_{Guid.NewGuid():N}");
+            var fakeLocalAppData = Path.Combine(sandbox, "Local");
+            var fakeDownloads = Path.Combine(sandbox, "Downloads");
+            var fakeYandexDir = Path.Combine(fakeLocalAppData, "Yandex", "YandexBrowser");
+            var fakeNestedFile = Path.Combine(fakeYandexDir, "Application", "browser.dll");
+            var fakeYandexSetup = Path.Combine(fakeDownloads, "Yandex.exe");
+            var fakeMaxMsi = Path.Combine(fakeDownloads, "MAX.msi");
+            var safeUserNotes = Path.Combine(fakeDownloads, "MyNotes.txt");
+            var safeGenericSetup = Path.Combine(fakeDownloads, "setup.exe");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(fakeNestedFile)!);
+            Directory.CreateDirectory(fakeDownloads);
+            File.WriteAllText(fakeNestedFile, "fake binary");
+            File.SetAttributes(fakeNestedFile, FileAttributes.ReadOnly);
+            File.WriteAllText(fakeYandexSetup, "fake yandex setup");
+            File.WriteAllText(fakeMaxMsi, "fake max msi");
+            File.WriteAllText(safeUserNotes, "important user file");
+            File.WriteAllText(safeGenericSetup, "unrelated app setup");
+
+            try
+            {
+                var rules = DefaultRules.Create().BlockedApps;
+                var env = new BlockedAppRemover.RemovalScanEnvironment
+                {
+                    InstallRoots = [fakeLocalAppData],
+                    InstallerSearchDirs = [fakeDownloads],
+                    ShortcutDirs = [],
+                    SkipRegistryUninstallAndRun = true,
+                    SkipProcessTermination = true
+                };
+
+                // Dry-run must find targets and delete NOTHING
+                var dry = BlockedAppRemover.RemoveAllEnabled(rules, dryRun: true, env: env);
+                AssertTrue(dry.DryRun && dry.DeletedFilesAndDirsCount >= 3, $"Dry-run detected blocked folder and installers ({dry.DeletedFilesAndDirsCount})");
+                AssertTrue(Directory.Exists(fakeYandexDir), "Dry-run preserved folder");
+                AssertTrue(File.Exists(fakeYandexSetup), "Dry-run preserved Yandex.exe");
+                AssertTrue(File.Exists(fakeMaxMsi), "Dry-run preserved MAX.msi");
+
+                // Live removal deletes blocked folder (even with read-only nested files) & blocked installers, leaving safe files untouched
+                var live = BlockedAppRemover.RemoveAllEnabled(rules, dryRun: false, env: env);
+                AssertFalse(live.DryRun, "Live report marked non-dry-run");
+                AssertTrue(live.DeletedFilesAndDirsCount >= 3, $"Live deleted blocked folder and installers ({live.DeletedFilesAndDirsCount})");
+                AssertFalse(Directory.Exists(Path.Combine(fakeLocalAppData, "Yandex")), "Blocked Yandex install folder permanently deleted");
+                AssertFalse(File.Exists(fakeYandexSetup), "Blocked Yandex.exe permanently deleted");
+                AssertFalse(File.Exists(fakeMaxMsi), "Blocked MAX.msi permanently deleted");
+                AssertTrue(File.Exists(safeUserNotes), "Unrelated user .txt file untouched");
+                AssertTrue(File.Exists(safeGenericSetup), "Unrelated generic setup.exe untouched");
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(fakeNestedFile))
+                        File.SetAttributes(fakeNestedFile, FileAttributes.Normal);
+                    Directory.Delete(sandbox, recursive: true);
+                }
+                catch { }
+            }
         });
 
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");

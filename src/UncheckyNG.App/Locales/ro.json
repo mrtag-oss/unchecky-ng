@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verificată! Se lansează instalarea...",
   "UpdateChecksumMismatchFormat": "Verificarea de securitate a eșuat! Suma SHA-256 nu corespunde — fișierul descărcat a fost șters.\r\n\r\nAșteptată: {0}\r\nReală: {1}",
   "UpdateDownloadFailedFormat": "Descărcarea actualizării a eșuat:\r\n{0}",
-  "ChkRunAsAdmin": "Solicită privilegii de administrator (UAC) în mod implicit"
+  "ChkRunAsAdmin": "Solicită privilegii de administrator (UAC) în mod implicit",
+  "ChkAutoRemoveBlocked": "Elimină automat software-ul și programele de instalare blocate de pe PC",
+  "BlocksRemoveNow": "Găsește și elimină acum",
+  "BlocksRemovingNow": "Se caută și se elimină...",
+  "BlocksRemoveConfirm": "UncheckyNG va dezinstala definitiv software-ul blocat activat și va șterge permanent folderele și fișierele de instalare (.exe / .msi).\r\n\r\nContinuați?",
+  "BlocksRemoveNoneFound": "Nu s-a găsit niciun software sau program de instalare blocat pe acest PC (curat).",
+  "BlocksRemoveDoneFormat": "Eliminare finalizată.\r\nAplicații dezinstalate: {0}\r\nFișiere/foldere șterse: {1}\r\nPornire automată/comenzi rapide curățate: {2}\r\nProgramate la repornire (blocate): {3}",
+  "BlocksRemoveDryRunFormat": "Scanare de probă finalizată (nimic nu a fost șters).\r\nAplicații găsite: {0}\r\nFișiere/foldere găsite: {1}\r\nPornire automată/comenzi rapide găsite: {2}",
+  "ActionRemoveApp": "Aplicație eliminată",
+  "BalloonRemoved": "Software blocat eliminat: "
 }

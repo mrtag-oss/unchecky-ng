@@ -60,6 +60,7 @@ public sealed class MainForm : Form
     private ColumnHeader _colLogResult = null!;
 
     private Label _lblBlocksDesc = null!;
+    private CheckBox _chkBlocksAutoRemove = null!;
     private ListView _blocksView = null!;
     private ColumnHeader _colBlockName = null!;
     private ColumnHeader _colBlockProcesses = null!;
@@ -67,8 +68,11 @@ public sealed class MainForm : Form
     private TextBox _sysBlocksBox = null!;
     private Button _btnBlockAddFile = null!;
     private Button _btnBlockRemove = null!;
+    private Button _btnRemoveBlockedNow = null!;
     private Button _btnCleanSysBlocks = null!;
     private Button _btnRefreshSysBlocks = null!;
+    private bool _removingBlockedNow;
+    private bool _syncingAutoRemoveCheck;
 
     private Label _lblHostsDesc = null!;
     private Label _hostsStatusLabel = null!;
@@ -90,6 +94,7 @@ public sealed class MainForm : Form
     private CheckBox _chkStartMinimized = null!;
     private CheckBox _chkStartWithWindows = null!;
     private CheckBox _chkRunAsAdmin = null!;
+    private CheckBox _chkAutoRemoveBlocked = null!;
     private CheckBox _chkAutoCheckUpdates = null!;
     private Label _lblInterval = null!;
     private Label _lblLanguage = null!;
@@ -101,7 +106,7 @@ public sealed class MainForm : Form
     private TextBox _txtExclusions = null!;
     private Button _btnSaveSettings = null!;
 
-    public MainForm(bool forceMinimized)
+    public MainForm(bool forceMinimized, bool enableStartupBackgroundTasks = false)
     {
         _rulesPath = RulesStore.GetDefaultRulesPath();
         _rules = RulesStore.LoadOrCreate(_rulesPath);
@@ -169,8 +174,14 @@ public sealed class MainForm : Form
         if (_settings.RunAsAdministrator)
             _ = Task.Run(() => StartupManager.EnsureElevatedTaskHealthy(currentExe));
 
-        if (_settings.AutoCheckUpdates)
-            _ = RunStartupUpdateCheckAsync();
+        if (enableStartupBackgroundTasks)
+        {
+            if (_settings.AutoCheckUpdates)
+                _ = RunStartupUpdateCheckAsync();
+
+            if (_settings.ProtectionEnabled && !_settings.DryRun && _settings.AutoRemoveBlockedApps)
+                _ = RunStartupBlockedAppRemovalAsync();
+        }
     }
 
     private void BuildUi()
@@ -268,8 +279,34 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             AutoSize = true,
             MaximumSize = new Size(820, 0),
-            Padding = new Padding(0, 0, 0, 6),
+            Padding = new Padding(0, 0, 0, 4),
             Text = _t.BlocksDescription
+        };
+
+        _chkBlocksAutoRemove = new CheckBox
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Padding = new Padding(0, 2, 0, 4),
+            Text = _t.ChkAutoRemoveBlocked,
+            Checked = _settings.AutoRemoveBlockedApps
+        };
+        _chkBlocksAutoRemove.CheckedChanged += (_, _) =>
+        {
+            if (_syncingAutoRemoveCheck)
+                return;
+            _syncingAutoRemoveCheck = true;
+            try
+            {
+                _settings.AutoRemoveBlockedApps = _chkBlocksAutoRemove.Checked;
+                if (_chkAutoRemoveBlocked is not null)
+                    _chkAutoRemoveBlocked.Checked = _settings.AutoRemoveBlockedApps;
+                SettingsStore.Save(_settings);
+            }
+            finally
+            {
+                _syncingAutoRemoveCheck = false;
+            }
         };
 
         var buttons = new FlowLayoutPanel
@@ -287,13 +324,16 @@ public sealed class MainForm : Form
         _btnBlockRemove = CreateAutoButton(_t.BlocksRemoveRule);
         _btnBlockRemove.Click += (_, _) => RemoveSelectedBlockRule();
 
+        _btnRemoveBlockedNow = CreateAutoButton(_t.BlocksRemoveNow);
+        _btnRemoveBlockedNow.Click += async (_, _) => await RemoveBlockedAppsNowAsync();
+
         _btnCleanSysBlocks = CreateAutoButton(_t.BlocksCleanSystem);
         _btnCleanSysBlocks.Click += (_, _) => CleanSystemBlocks();
 
         _btnRefreshSysBlocks = CreateAutoButton(_t.BlocksRefreshSystem);
         _btnRefreshSysBlocks.Click += (_, _) => RefreshSystemBlocksBox();
 
-        buttons.Controls.AddRange([_btnBlockAddFile, _btnBlockRemove, _btnCleanSysBlocks, _btnRefreshSysBlocks]);
+        buttons.Controls.AddRange([_btnBlockAddFile, _btnBlockRemove, _btnRemoveBlockedNow, _btnCleanSysBlocks, _btnRefreshSysBlocks]);
 
         _blocksView = new ListView
         {
@@ -321,6 +361,7 @@ public sealed class MainForm : Form
         page.Controls.Add(_blocksView);
         page.Controls.Add(_sysBlocksBox);
         page.Controls.Add(buttons);
+        page.Controls.Add(_chkBlocksAutoRemove);
         page.Controls.Add(_lblBlocksDesc);
         return page;
     }
@@ -467,6 +508,7 @@ public sealed class MainForm : Form
         _chkStartMinimized = new CheckBox { Text = _t.ChkStartMinimized, AutoSize = true, Checked = _settings.StartMinimized };
         _chkStartWithWindows = new CheckBox { Text = _t.ChkStartWithWindows, AutoSize = true, Checked = StartupManager.IsEnabled() };
         _chkRunAsAdmin = new CheckBox { Text = _t.ChkRunAsAdmin, AutoSize = true, Checked = _settings.RunAsAdministrator };
+        _chkAutoRemoveBlocked = new CheckBox { Text = _t.ChkAutoRemoveBlocked, AutoSize = true, Checked = _settings.AutoRemoveBlockedApps };
         _chkAutoCheckUpdates = new CheckBox { Text = _t.ChkAutoCheckUpdates, AutoSize = true, Checked = _settings.AutoCheckUpdates };
 
         var intervalPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 8, 0, 4) };
@@ -529,6 +571,7 @@ public sealed class MainForm : Form
             _chkStartMinimized,
             _chkStartWithWindows,
             _chkRunAsAdmin,
+            _chkAutoRemoveBlocked,
             _chkAutoCheckUpdates,
             intervalPanel,
             langPanel,
@@ -602,6 +645,7 @@ public sealed class MainForm : Form
                         ControlAction.Uncheck => _t.BalloonUnchecked,
                         ControlAction.SelectCustomOption => _t.BalloonCustom,
                         ControlAction.BlockProcess => _t.BalloonBlocked,
+                        ControlAction.RemoveBlockedApp => _t.BalloonRemoved,
                         _ => _t.BalloonWarn
                     })}{controlText}";
                 _trayIcon.ShowBalloonTip(
@@ -659,6 +703,7 @@ public sealed class MainForm : Form
                 ControlAction.Uncheck => _t.ActionUncheck,
                 ControlAction.SelectCustomOption => _t.ActionCustom,
                 ControlAction.BlockProcess => _t.ActionBlock,
+                ControlAction.RemoveBlockedApp => _t.ActionRemoveApp,
                 ControlAction.WarnRechecked => _t.ActionWarnRechecked,
                 ControlAction.WarnCustomReverted => _t.ActionWarnCustomReverted,
                 _ => _t.ActionWarn
@@ -1007,7 +1052,19 @@ public sealed class MainForm : Form
         _settings.StartMinimized = _chkStartMinimized.Checked;
         _settings.StartWithWindows = _chkStartWithWindows.Checked;
         _settings.RunAsAdministrator = _chkRunAsAdmin.Checked;
+        _settings.AutoRemoveBlockedApps = _chkAutoRemoveBlocked.Checked;
         _settings.AutoCheckUpdates = _chkAutoCheckUpdates.Checked;
+
+        _syncingAutoRemoveCheck = true;
+        try
+        {
+            if (_chkBlocksAutoRemove is not null)
+                _chkBlocksAutoRemove.Checked = _settings.AutoRemoveBlockedApps;
+        }
+        finally
+        {
+            _syncingAutoRemoveCheck = false;
+        }
         _settings.ScanIntervalMs = (int)_numInterval.Value;
         _settings.Language = newLang;
         _settings.UserExcludedProcesses = _txtExclusions.Lines
@@ -1090,8 +1147,10 @@ public sealed class MainForm : Form
         _colLogResult.Text = _t.ColResult;
 
         _lblBlocksDesc.Text = _t.BlocksDescription;
+        _chkBlocksAutoRemove.Text = _t.ChkAutoRemoveBlocked;
         _btnBlockAddFile.Text = _t.BlocksAddFile;
         _btnBlockRemove.Text = _t.BlocksRemoveRule;
+        _btnRemoveBlockedNow.Text = _removingBlockedNow ? _t.BlocksRemovingNow : _t.BlocksRemoveNow;
         _btnCleanSysBlocks.Text = _t.BlocksCleanSystem;
         _btnRefreshSysBlocks.Text = _t.BlocksRefreshSystem;
         _colBlockName.Text = _t.BlocksColName;
@@ -1115,6 +1174,7 @@ public sealed class MainForm : Form
         _chkStartMinimized.Text = _t.ChkStartMinimized;
         _chkStartWithWindows.Text = _t.ChkStartWithWindows;
         _chkRunAsAdmin.Text = _t.ChkRunAsAdmin;
+        _chkAutoRemoveBlocked.Text = _t.ChkAutoRemoveBlocked;
         _chkAutoCheckUpdates.Text = _t.ChkAutoCheckUpdates;
         _lblInterval.Text = _t.LblInterval;
         _lblLanguage.Text = _t.LblLanguage;
@@ -1385,6 +1445,106 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task RunStartupBlockedAppRemovalAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), _updateCts.Token).ConfigureAwait(false);
+            if (_allowExit || IsDisposed || !_settings.ProtectionEnabled || _settings.DryRun || !_settings.AutoRemoveBlockedApps)
+                return;
+
+            var rulesSnapshot = _rules.BlockedApps.ToList();
+            var report = BlockedAppRemover.RemoveAllEnabled(rulesSnapshot, dryRun: false);
+            if (report.Events.Count == 0 || _allowExit || IsDisposed)
+                return;
+
+            foreach (var ev in report.Events)
+            {
+                _log.Add(ev);
+                OnScanEventDetected(ev);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private async Task RemoveBlockedAppsNowAsync()
+    {
+        if (_removingBlockedNow || _allowExit || IsDisposed)
+            return;
+
+        if (!_settings.DryRun)
+        {
+            var confirm = MessageBox.Show(
+                this,
+                _t.BlocksRemoveConfirm,
+                _t.AppTitle,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (confirm != DialogResult.Yes)
+                return;
+        }
+
+        _removingBlockedNow = true;
+        _btnRemoveBlockedNow.Enabled = false;
+        _btnRemoveBlockedNow.Text = _t.BlocksRemovingNow;
+
+        try
+        {
+            var rulesSnapshot = _rules.BlockedApps.ToList();
+            var dryRun = _settings.DryRun;
+            var report = await Task.Run(() => BlockedAppRemover.RemoveAllEnabled(rulesSnapshot, dryRun));
+            if (IsDisposed || _allowExit)
+                return;
+
+            foreach (var ev in report.Events)
+                _log.Add(ev);
+
+            LoadEventsToList();
+            RefreshSystemBlocksBox();
+
+            if (report.TotalActions == 0)
+            {
+                MessageBox.Show(this, _t.BlocksRemoveNoneFound, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var summary = report.DryRun
+                ? string.Format(
+                    _t.BlocksRemoveDryRunFormat,
+                    report.UninstalledAppsCount,
+                    report.DeletedFilesAndDirsCount,
+                    report.CleanedAutostartAndShortcutsCount)
+                : string.Format(
+                    _t.BlocksRemoveDoneFormat,
+                    report.UninstalledAppsCount,
+                    report.DeletedFilesAndDirsCount,
+                    report.CleanedAutostartAndShortcutsCount,
+                    report.ScheduledForRebootCount);
+
+            var detailText = report.Details.Count > 0
+                ? "\r\n\r\n" + string.Join("\r\n", report.Details.Take(25))
+                : string.Empty;
+
+            MessageBox.Show(this, summary + detailText, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _removingBlockedNow = false;
+            if (!IsDisposed)
+            {
+                _btnRemoveBlockedNow.Enabled = true;
+                _btnRemoveBlockedNow.Text = _t.BlocksRemoveNow;
+            }
         }
     }
 

@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 ověřeno! Spouštím instalátor...",
   "UpdateChecksumMismatchFormat": "Bezpečnostní kontrola selhala! Kontrolní součet SHA-256 nesouhlasí — stažený soubor byl smazán.\r\n\r\nOčekávaný: {0}\r\nSkutečný: {1}",
   "UpdateDownloadFailedFormat": "Stahování aktualizace selhalo:\r\n{0}",
-  "ChkRunAsAdmin": "Vyžadovat oprávnění správce (UAC) ve výchozím nastavení"
+  "ChkRunAsAdmin": "Vyžadovat oprávnění správce (UAC) ve výchozím nastavení",
+  "ChkAutoRemoveBlocked": "Automaticky odstraňovat blokovaný software a instalátory z PC",
+  "BlocksRemoveNow": "Najít a odstranit nyní",
+  "BlocksRemovingNow": "Hledání a odstraňování...",
+  "BlocksRemoveConfirm": "UncheckyNG trvale odinstaluje povolený blokovaný software a trvale smaže jeho složky a instalační soubory (.exe / .msi).\r\n\r\nPokračovat?",
+  "BlocksRemoveNoneFound": "V tomto PC nebyl nalezen žádný nainstalovaný blokovaný software ani instalátory (čisté).",
+  "BlocksRemoveDoneFormat": "Odstranění dokončeno.\r\nOdinstalováno aplikací: {0}\r\nSmazáno souborů/složek: {1}\r\nVyčištěno spouštění/zástupců: {2}\r\nNaplánováno po restartu (uzamčené): {3}",
+  "BlocksRemoveDryRunFormat": "Testovací skenování dokončeno (nic nebylo smazáno).\r\nNalezeno aplikací: {0}\r\nNalezeno souborů/složek: {1}\r\nNalezeno spouštění/zástupců: {2}",
+  "ActionRemoveApp": "Odstraněná aplikace",
+  "BalloonRemoved": "Odstraněn blokovaný software: "
 }

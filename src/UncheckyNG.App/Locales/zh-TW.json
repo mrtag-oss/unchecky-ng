@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 驗證通過！正在啟動安裝程式...",
   "UpdateChecksumMismatchFormat": "安全性檢查失敗！SHA-256 雜湊值不符，已刪除下載的檔案。\r\n\r\n預期：{0}\r\n實際：{1}",
   "UpdateDownloadFailedFormat": "更新下載失敗：\r\n{0}",
-  "ChkRunAsAdmin": "預設要求系統管理員權限 (UAC)"
+  "ChkRunAsAdmin": "預設要求系統管理員權限 (UAC)",
+  "ChkAutoRemoveBlocked": "自動從電腦徹底刪除已封鎖的軟體及其安裝程式",
+  "BlocksRemoveNow": "立即尋找並刪除",
+  "BlocksRemovingNow": "正在尋找並刪除...",
+  "BlocksRemoveConfirm": "UncheckyNG 將永久解除安裝已啟用的封鎖軟體，並永久刪除其資料夾與安裝程式檔案 (.exe / .msi)。\r\n\r\n是否繼續？",
+  "BlocksRemoveNoneFound": "此電腦上未發現已安裝的封鎖軟體或安裝程式檔案（乾淨）。",
+  "BlocksRemoveDoneFormat": "刪除完成。\r\n已解除安裝應用程式：{0}\r\n已刪除檔案/資料夾：{1}\r\n已清理自動啟動/捷徑：{2}\r\n排程於重新開機時刪除（被鎖定）：{3}",
+  "BlocksRemoveDryRunFormat": "試執行掃描完成（未刪除任何項目）。\r\n發現應用程式：{0}\r\n發現檔案/資料夾：{1}\r\n發現自動啟動/捷徑：{2}",
+  "ActionRemoveApp": "已刪除應用程式",
+  "BalloonRemoved": "已刪除封鎖軟體："
 }

@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 bestätigt! Starte Setup...",
   "UpdateChecksumMismatchFormat": "Sicherheitsprüfung fehlgeschlagen! Die SHA-256-Prüfsumme stimmt nicht überein — die heruntergeladene Datei wurde gelöscht.\r\n\r\nErwartet: {0}\r\nTatsächlich: {1}",
   "UpdateDownloadFailedFormat": "Update-Download fehlgeschlagen:\r\n{0}",
-  "ChkRunAsAdmin": "Standardmäßig Administratorrechte (UAC) anfordern"
+  "ChkRunAsAdmin": "Standardmäßig Administratorrechte (UAC) anfordern",
+  "ChkAutoRemoveBlocked": "Blockierte Software und Installer automatisch vom PC entfernen",
+  "BlocksRemoveNow": "Jetzt suchen und entfernen",
+  "BlocksRemovingNow": "Suche und entferne...",
+  "BlocksRemoveConfirm": "UncheckyNG deinstalliert aktivierte blockierte Software dauerhaft und löscht deren Ordner sowie Installationsdateien (.exe / .msi) unwiderruflich.\r\n\r\nFortfahren?",
+  "BlocksRemoveNoneFound": "Auf diesem PC wurden keine installierte blockierte Software oder Installer gefunden (sauber).",
+  "BlocksRemoveDoneFormat": "Entfernung abgeschlossen.\r\nDeinstallierte Programme: {0}\r\nGelöschte Dateien/Ordner: {1}\r\nBereinigte Autostarts/Verknüpfungen: {2}\r\nBeim Neustart vorgemerkt (gesperrt): {3}",
+  "BlocksRemoveDryRunFormat": "Testlauf abgeschlossen (nichts gelöscht).\r\nGefundene Programme: {0}\r\nGefundene Dateien/Ordner: {1}\r\nGefundene Autostarts/Verknüpfungen: {2}",
+  "ActionRemoveApp": "App entfernt",
+  "BalloonRemoved": "Blockierte Software entfernt: "
 }

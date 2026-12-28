@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 potvrđen! Pokretanje instalacije...",
   "UpdateChecksumMismatchFormat": "Sigurnosna provjera nije uspjela! SHA-256 se ne podudara — preuzeta datoteka je obrisana.\r\n\r\nOčekivano: {0}\r\nDobiveno: {1}",
   "UpdateDownloadFailedFormat": "Preuzimanje ažuriranja nije uspjelo:\r\n{0}",
-  "ChkRunAsAdmin": "Zatraži administratorske ovlasti (UAC) prema zadanim postavkama"
+  "ChkRunAsAdmin": "Zatraži administratorske ovlasti (UAC) prema zadanim postavkama",
+  "ChkAutoRemoveBlocked": "Automatski ukloni blokirani softver i instalacijske datoteke s računala",
+  "BlocksRemoveNow": "Pronađi i ukloni sada",
+  "BlocksRemovingNow": "Pretraživanje i uklanjanje...",
+  "BlocksRemoveConfirm": "UncheckyNG će trajno deinstalirati omogućeni blokirani softver i trajno izbrisati njegove mape i instalacijske datoteke (.exe / .msi).\r\n\r\nNastaviti?",
+  "BlocksRemoveNoneFound": "Na ovom računalu nije pronađen instalirani blokirani softver ni instalacijske datoteke (čisto).",
+  "BlocksRemoveDoneFormat": "Uklanjanje dovršeno.\r\nDeinstalirane aplikacije: {0}\r\nIzbrisane datoteke/mape: {1}\r\nOčišćeni autostart/prečaci: {2}\r\nZakazano pri ponovnom pokretanju (zaključano): {3}",
+  "BlocksRemoveDryRunFormat": "Probno skeniranje dovršeno (ništa nije izbrisano).\r\nPronađene aplikacije: {0}\r\nPronađene datoteke/mape: {1}\r\nPronađeni autostart/prečaci: {2}",
+  "ActionRemoveApp": "Uklonjena aplikacija",
+  "BalloonRemoved": "Uklonjen blokirani softver: "
 }

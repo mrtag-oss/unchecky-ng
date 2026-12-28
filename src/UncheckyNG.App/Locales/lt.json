@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 patvirtinta! Paleidžiama diegimo programa...",
   "UpdateChecksumMismatchFormat": "Saugumo patikra nepavyko! SHA-256 kontrolinė suma nesutampa — atsisiųstas failas ištrintas.\r\n\r\nTikėtasi: {0}\r\nGauta: {1}",
   "UpdateDownloadFailedFormat": "Nepavyko atsisiųsti atnaujinimo:\r\n{0}",
-  "ChkRunAsAdmin": "Pagal numatytuosius nustatymus prašyti administratoriaus teisių (UAC)"
+  "ChkRunAsAdmin": "Pagal numatytuosius nustatymus prašyti administratoriaus teisių (UAC)",
+  "ChkAutoRemoveBlocked": "Automatiškai pašalinti blokuojamą programinę įrangą ir diegimo failus iš kompiuterio",
+  "BlocksRemoveNow": "Rasti ir pašalinti dabar",
+  "BlocksRemovingNow": "Ieškoma ir šalinama...",
+  "BlocksRemoveConfirm": "UncheckyNG visam laikui pašalins įjungtą blokuojamą programinę įrangą ir negrįžtamai ištrins jos aplankus bei diegimo failus (.exe / .msi).\r\n\r\nTęsti?",
+  "BlocksRemoveNoneFound": "Šiame kompiuteryje nerasta įdiegtos blokuojamos programinės įrangos ar diegimo failų (švaru).",
+  "BlocksRemoveDoneFormat": "Šalinimas baigtas.\r\nPašalinta programų: {0}\r\nIštrinta failų/aplankų: {1}\r\nIšvalyta automatinio paleidimo/nuorodų: {2}\r\nSuplanuota ištrinti po paleidimo iš naujo (užrakinta): {3}",
+  "BlocksRemoveDryRunFormat": "Bandomasis nuskaitymas baigtas (nieko neištrinta).\r\nRasta programų: {0}\r\nRasta failų/aplankų: {1}\r\nRasta automatinio paleidimo/nuorodų: {2}",
+  "ActionRemoveApp": "Pašalinta programa",
+  "BalloonRemoved": "Pašalinta blokuojama programa: "
 }

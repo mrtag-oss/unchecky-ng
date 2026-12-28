@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 geverifieerd! Installatie starten...",
   "UpdateChecksumMismatchFormat": "Beveiligingscontrole mislukt! SHA-256-controlesom komt niet overeen — het gedownloade bestand is verwijderd.\r\n\r\nVerwacht: {0}\r\nWerkelijk: {1}",
   "UpdateDownloadFailedFormat": "Downloaden van update mislukt:\r\n{0}",
-  "ChkRunAsAdmin": "Standaard administratorrechten (UAC) aanvragen"
+  "ChkRunAsAdmin": "Standaard administratorrechten (UAC) aanvragen",
+  "ChkAutoRemoveBlocked": "Geblokkeerde software en installatiebestanden automatisch van de pc verwijderen",
+  "BlocksRemoveNow": "Nu zoeken en verwijderen",
+  "BlocksRemovingNow": "Zoeken en verwijderen...",
+  "BlocksRemoveConfirm": "UncheckyNG verwijdert ingeschakelde geblokkeerde software definitief en wist de bijbehorende mappen en installatiebestanden (.exe / .msi) permanent.\r\n\r\nDoorgaan?",
+  "BlocksRemoveNoneFound": "Er is geen geïnstalleerde geblokkeerde software of installatiebestand op deze pc gevonden (schoon).",
+  "BlocksRemoveDoneFormat": "Verwijdering voltooid.\r\nVerwijderde apps: {0}\r\nGewiste bestanden/mappen: {1}\r\nOpgeschoonde autostart/snelkoppelingen: {2}\r\nGepland bij herstart (vergrendeld): {3}",
+  "BlocksRemoveDryRunFormat": "Proefscan voltooid (niets verwijderd).\r\nGevonden apps: {0}\r\nGevonden bestanden/mappen: {1}\r\nGevonden autostart/snelkoppelingen: {2}",
+  "ActionRemoveApp": "App verwijderd",
+  "BalloonRemoved": "Geblokkeerde software verwijderd: "
 }

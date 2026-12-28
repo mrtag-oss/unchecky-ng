@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 bekreftet! Starter installasjonsprogram...",
   "UpdateChecksumMismatchFormat": "Sikkerhetskontroll mislyktes! SHA-256-sjekksummen samsvarer ikke — den nedlastede filen ble slettet.\r\n\r\nForventet: {0}\r\nFaktisk: {1}",
   "UpdateDownloadFailedFormat": "Nedlasting av oppdatering mislyktes:\r\n{0}",
-  "ChkRunAsAdmin": "Be om administratorrettigheter (UAC) som standard"
+  "ChkRunAsAdmin": "Be om administratorrettigheter (UAC) som standard",
+  "ChkAutoRemoveBlocked": "Fjern blokkert programvare og installasjonsfiler automatisk fra PC-en",
+  "BlocksRemoveNow": "Finn og fjern nå",
+  "BlocksRemovingNow": "Søker og fjerner...",
+  "BlocksRemoveConfirm": "UncheckyNG vil avinstallere aktivert blokkert programvare permanent og slette mappene og installasjonsfilene (.exe / .msi) permanent.\r\n\r\nFortsette?",
+  "BlocksRemoveNoneFound": "Ingen installert blokkert programvare eller installasjonsfiler ble funnet på denne PC-en (ren).",
+  "BlocksRemoveDoneFormat": "Fjerning fullført.\r\nAvinstallerte apper: {0}\r\nSlettede filer/mapper: {1}\r\nRyddet autostart/snarveier: {2}\r\nPlanlagt ved omstart (låste): {3}",
+  "BlocksRemoveDryRunFormat": "Testskanning fullført (ingenting slettet).\r\nFunnet apper: {0}\r\nFunnet filer/mapper: {1}\r\nFunnet autostart/snarveier: {2}",
+  "ActionRemoveApp": "Fjernet app",
+  "BalloonRemoved": "Fjernet blokkert programvare: "
 }

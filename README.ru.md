@@ -14,9 +14,10 @@ Clean-room защита установщиков Windows без DLL-инъекц
   - Автоматически снимает галочки навязанных предложений (панели инструментов, рекламные антивирусы, браузеры, стартовые страницы, телеметрия — EN/RU) и переключает `Express / Typical / Быстрая` → `Custom / Выборочная`.
   - **Защита от ложных срабатываний**: не трогает лицензионные соглашения (`EULA`, `Terms of Use`), ярлыки, `PATH`, отрицательные формулировки («Не устанавливать…», `No, thanks`) и собственный бренд установщика.
   - **Предупреждение при изменении выбора**: если ранее снятую галочку снова отметили или переключили `Custom` обратно на `Typical / Express`, UncheckyNG показывает одно системное уведомление Windows (клик по уведомлению сразу возвращает безопасный выбор, а закрытие `×` оставляет решение пользователя — без бесконечной «борьбы» и перекрывающихся окон).
-- **Вкладка «Блокировки» (нефиксированные имена `.exe` и `.msi`)**:
+- **Вкладка «Блокировки» и автоудаление ПО (нефиксированные имена `.exe` и `.msi`)**:
   - Блокировка нежелательных установщиков и приложений средствами самого UncheckyNG (встроенные правила: **Yandex**, **MAX**, **360 Total Security / 360 Secure Browser** + добавление любых `.exe`/`.msi`).
   - Поддержка **масок (`*`, `?`)** в именах процессов и **распознавания переименованных `.exe`** по PE-метаданным (`OriginalFilename`, `ProductName`, `CompanyName`) и цифровой подписи Authenticode (`crypt32.dll`, без сетевых запросов).
+  - **Автоматическое полное удаление** (включено по умолчанию, переключается в «Настройках» и на вкладке «Блокировки» + кнопка **«Найти и удалить сейчас»**): запускает штатный деинсталлятор Windows в тихом режиме, безвозвратно удаляет папки установки (занятые системой файлы планирует через `MoveFileEx` при перезагрузке), очищает записи автозапуска `Run` и ярлыки, а также удаляет заблокированные установщики `.exe`/`.msi` с жёсткой защитой системных и корневых каталогов Windows.
   - Встроенный очиститель устаревших системных блокировок Windows (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
 - **Переключатель UAC (администратор по умолчанию), быстрое открытие и надёжный автозапуск**:
   - По умолчанию при новом запуске программа сразу запрашивает права администратора (UAC), но это можно в любой момент включить/отключить в **«Настройках» → «Запрашивать права администратора (UAC) по умолчанию»**.
@@ -43,7 +44,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 ## Структура проекта
 
-- `src/UncheckyNG.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), блокировщик процессов (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), модуль обновлений (`UpdateChecker`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
+- `src/UncheckyNG.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), блокировщик и автоудаление ПО (`ProcessBlocker`, `BlockedAppRemover`, `BinaryMetadataInspector`, `SystemBlockCleaner`), модуль обновлений (`UpdateChecker`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNG.App` — GUI в системном трее (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 встроенных языковых файла `Locales/*.json`) и CLI-режимы.
 - `installer/UncheckyNG.iss` — скрипт нативного Win32-установщика **Inno Setup 6** (23 языка мастера установки + автоопределение всех 32 языков приложения, автопроверка и загрузка `.NET 10 Desktop Runtime` x64, штатное удаление).
 - `.github/workflows/release.yml` — GitHub Actions пайплайн сборки, тестов, подписи через SignPath Foundation и публикации релизов по тегам `v*`.
@@ -62,7 +63,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 # Сборка решения
 dotnet build UncheckyNG.slnx -c Release
 
-# Запуск всех тестов (32 теста: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC-манифест / UpdateChecker SHA-256 / открытие из трея и ярлыка / renamed .exe / 32 языка)
+# Запуск всех тестов (33 теста: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC-переключатель / UpdateChecker SHA-256 / BlockedAppRemover / открытие из трея и ярлыка / renamed .exe / 32 языка)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Сборка нативного установщика Inno Setup 6 (требуется Inno Setup 6: winget install JRSoftware.InnoSetup)

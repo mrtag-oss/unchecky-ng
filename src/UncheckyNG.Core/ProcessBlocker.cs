@@ -49,7 +49,9 @@ public sealed class ProcessBlocker
     private readonly bool _hasAnyMetadataRule;
     private readonly bool _hasAnyPublisherRule;
     private readonly HashSet<string> _reportedPids = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _failedLogCooldown = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _stateLock = new();
+    private const int FailedLogCooldownMs = 30_000;
 
     public ProcessBlocker(IEnumerable<BlockedAppRule> rules)
     {
@@ -134,10 +136,25 @@ public sealed class ProcessBlocker
 
     public bool HasActiveRules => _rules.Length > 0;
 
+    public BlockedAppRule? FindActiveRuleById(string? ruleId)
+    {
+        if (string.IsNullOrWhiteSpace(ruleId))
+            return null;
+        foreach (var cr in _rules)
+        {
+            if (string.Equals(cr.Rule.Id, ruleId, StringComparison.OrdinalIgnoreCase))
+                return cr.Rule;
+        }
+        return null;
+    }
+
     public void ResetSessionState()
     {
         lock (_stateLock)
+        {
             _reportedPids.Clear();
+            _failedLogCooldown.Clear();
+        }
     }
 
     /// <summary>
@@ -334,6 +351,15 @@ public sealed class ProcessBlocker
                     if ((!dryRun || deduplicateDryRun) && !MarkIfNew(key))
                         continue;
 
+                    // Capture executable / MSI path BEFORE killing the process so auto-removal knows the exact file on disk.
+                    if (!isInstallerHost && string.IsNullOrEmpty(imagePath))
+                        imagePath = ProcessPrivilegeHelper.TryGetProcessFullImagePath(pid);
+                    if (isInstallerHost && string.IsNullOrEmpty(cmdLine))
+                        cmdLine = ProcessPrivilegeHelper.TryGetProcessCommandLine(pid);
+
+                    var targetExePath = isInstallerHost || string.IsNullOrWhiteSpace(imagePath) ? null : imagePath;
+                    var targetMsiPath = isInstallerHost ? BlockedAppRemover.ExtractMsiPathFromCommandLine(cmdLine) : null;
+
                     var displayTarget = !string.IsNullOrWhiteSpace(rule.Name)
                         ? $"{rule.Name} ({procName}.exe)"
                         : $"{procName}.exe";
@@ -351,11 +377,24 @@ public sealed class ProcessBlocker
                             ControlAction.BlockProcess,
                             Applied: false,
                             DryRun: true,
-                            Reason: reason));
+                            Reason: reason,
+                            TargetImagePath: targetExePath,
+                            TargetMsiPath: targetMsiPath,
+                            MatchedRuleId: rule.Id));
                         continue;
                     }
 
                     var (killed, needsAdmin) = TryTerminateProcess(proc, pid);
+                    // Prevent log flooding when a protected service/PPL process respawns rapidly.
+                    if (!killed && !ShouldLogFailedAttempt($"{procName}:{rule.Id}"))
+                        continue;
+
+                    var resultReason = needsAdmin
+                        ? $"Access denied (elevation required to terminate {procName}.exe) — {reason}"
+                        : !killed
+                            ? $"Process resisted termination (Windows service/PPL protection; cleaning service) — {reason}"
+                            : reason;
+
                     results.Add(new ScanEvent(
                         DateTimeOffset.Now,
                         procName,
@@ -365,10 +404,11 @@ public sealed class ProcessBlocker
                         ControlAction.BlockProcess,
                         Applied: killed,
                         DryRun: false,
-                        Reason: needsAdmin
-                            ? $"Access denied (UIPI/elevation required to terminate {procName}.exe) — {reason}"
-                            : reason,
-                        RequiresElevation: needsAdmin));
+                        Reason: resultReason,
+                        RequiresElevation: needsAdmin,
+                        TargetImagePath: targetExePath,
+                        TargetMsiPath: targetMsiPath,
+                        MatchedRuleId: rule.Id));
                 }
                 catch
                 {
@@ -388,10 +428,30 @@ public sealed class ProcessBlocker
         return results;
     }
 
+    private bool ShouldLogFailedAttempt(string key)
+    {
+        var now = Environment.TickCount64;
+        lock (_stateLock)
+        {
+            if (_failedLogCooldown.TryGetValue(key, out var until) && now < until)
+                return false;
+            _failedLogCooldown[key] = now + FailedLogCooldownMs;
+            return true;
+        }
+    }
+
     private static (bool Killed, bool NeedsAdmin) TryTerminateProcess(Process proc, int pid)
     {
-        if (ProcessPrivilegeHelper.IsUipiBlocked(pid))
+        var isAdmin = ProcessPrivilegeHelper.IsCurrentProcessElevated;
+
+        // When NOT running as Administrator, skip attempting to kill elevated/SYSTEM processes.
+        // When ALREADY running as Administrator, UIPI does NOT prevent terminating SYSTEM processes
+        // once SeDebugPrivilege is enabled!
+        if (!isAdmin && ProcessPrivilegeHelper.IsUipiBlocked(pid))
             return (false, true);
+
+        if (isAdmin)
+            ProcessPrivilegeHelper.EnsureDebugPrivilegeEnabled();
 
         try
         {
@@ -401,11 +461,11 @@ public sealed class ProcessBlocker
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
         {
-            return (false, true);
+            // Fall through to native SeDebugPrivilege TerminateProcess.
         }
         catch (UnauthorizedAccessException)
         {
-            return (false, true);
+            // Fall through to native SeDebugPrivilege TerminateProcess.
         }
         catch (InvalidOperationException)
         {
@@ -420,23 +480,24 @@ public sealed class ProcessBlocker
                 proc.WaitForExit(350);
                 return (true, false);
             }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
-            {
-                return (false, true);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return (false, true);
-            }
             catch (InvalidOperationException)
             {
                 return (true, false);
             }
-            catch
-            {
-                return (false, false);
-            }
+            catch { }
         }
+
+        if (isAdmin)
+        {
+            var (nativeKilled, _) = ProcessPrivilegeHelper.TryTerminateProcessNative(pid);
+            if (nativeKilled)
+                return (true, false);
+
+            // Already Administrator — do NOT report misleading "Need Admin" when blocked by service/PPL.
+            return (false, false);
+        }
+
+        return (false, true);
     }
 
     private bool MarkIfNew(string key)

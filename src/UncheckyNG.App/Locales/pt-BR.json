@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verificado! Iniciando instalador...",
   "UpdateChecksumMismatchFormat": "Falha na verificação de segurança! O checksum SHA-256 não corresponde — o arquivo baixado foi excluído.\r\n\r\nEsperado: {0}\r\nObtido: {1}",
   "UpdateDownloadFailedFormat": "Falha ao baixar a atualização:\r\n{0}",
-  "ChkRunAsAdmin": "Solicitar privilégios de administrador (UAC) por padrão"
+  "ChkRunAsAdmin": "Solicitar privilégios de administrador (UAC) por padrão",
+  "ChkAutoRemoveBlocked": "Remover automaticamente softwares e instaladores bloqueados do PC",
+  "BlocksRemoveNow": "Localizar e remover agora",
+  "BlocksRemovingNow": "Procurando e removendo...",
+  "BlocksRemoveConfirm": "O UncheckyNG desinstalará permanentemente os softwares bloqueados ativados e excluirá permanentemente suas pastas e arquivos de instalação (.exe / .msi).\r\n\r\nContinuar?",
+  "BlocksRemoveNoneFound": "Nenhum software ou instalador bloqueado foi encontrado neste PC (limpo).",
+  "BlocksRemoveDoneFormat": "Remoção concluída.\r\nAplicativos desinstalados: {0}\r\nArquivos/pastas excluídos: {1}\r\nInicialização/atalhos limpos: {2}\r\nAgendados na reinicialização (bloqueados): {3}",
+  "BlocksRemoveDryRunFormat": "Verificação de teste concluída (nada foi excluído).\r\nAplicativos encontrados: {0}\r\nArquivos/pastas encontrados: {1}\r\nInicialização/atalhos encontrados: {2}",
+  "ActionRemoveApp": "App removido",
+  "BalloonRemoved": "Software bloqueado removido: "
 }

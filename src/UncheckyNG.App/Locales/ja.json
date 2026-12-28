@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 を確認しました！インストーラーを起動しています...",
   "UpdateChecksumMismatchFormat": "セキュリティチェックに失敗しました。SHA-256 チェックサムが一致しないため、ダウンロードしたファイルを削除しました。\r\n\r\n期待値: {0}\r\n実際値: {1}",
   "UpdateDownloadFailedFormat": "アップデートのダウンロードに失敗しました:\r\n{0}",
-  "ChkRunAsAdmin": "デフォルトで管理者権限 (UAC) を要求する"
+  "ChkRunAsAdmin": "デフォルトで管理者権限 (UAC) を要求する",
+  "ChkAutoRemoveBlocked": "ブロックしたソフトとインストーラーを PC から自動削除する",
+  "BlocksRemoveNow": "今すぐ検索して削除",
+  "BlocksRemovingNow": "検索して削除しています...",
+  "BlocksRemoveConfirm": "有効になっているブロック対象のソフトを完全にアンインストールし、関連フォルダーおよびインストーラーファイル (.exe / .msi) を完全に削除します。\r\n\r\n続行しますか？",
+  "BlocksRemoveNoneFound": "この PC にインストール済みのブロック対象ソフトやインストーラーは見つかりませんでした (クリーン)。",
+  "BlocksRemoveDoneFormat": "削除が完了しました。\r\nアンインストールしたアプリ: {0}\r\n削除したファイル/フォルダー: {1}\r\n整理した自動起動/ショートカット: {2}\r\n再起動時に削除予定 (ロック中): {3}",
+  "BlocksRemoveDryRunFormat": "テストスキャンが完了しました (削除は実行されませんでした)。\r\n検出したアプリ: {0}\r\n検出したファイル/フォルダー: {1}\r\n検出した自動起動/ショートカット: {2}",
+  "ActionRemoveApp": "アプリ削除",
+  "BalloonRemoved": "ブロック対象ソフトを削除しました: "
 }

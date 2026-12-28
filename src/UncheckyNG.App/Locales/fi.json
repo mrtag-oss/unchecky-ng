@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 vahvistettu! Käynnistetään asennus...",
   "UpdateChecksumMismatchFormat": "Turvatarkistus epäonnistui! SHA-256-tarkistussumma ei täsmää — ladattu tiedosto poistettiin.\r\n\r\nOdotettu: {0}\r\nTodellinen: {1}",
   "UpdateDownloadFailedFormat": "Päivityksen lataus epäonnistui:\r\n{0}",
-  "ChkRunAsAdmin": "Pyydä järjestelmänvalvojan oikeuksia (UAC) oletuksena"
+  "ChkRunAsAdmin": "Pyydä järjestelmänvalvojan oikeuksia (UAC) oletuksena",
+  "ChkAutoRemoveBlocked": "Poista estetyt ohjelmat ja asennusohjelmat tietokoneelta automaattisesti",
+  "BlocksRemoveNow": "Etsi ja poista nyt",
+  "BlocksRemovingNow": "Etsitään ja poistetaan...",
+  "BlocksRemoveConfirm": "UncheckyNG poistaa käytössä olevien estettyjen ohjelmien asennuksen pysyvästi ja poistaa niiden kansiot sekä asennustiedostot (.exe / .msi) pysyvästi.\r\n\r\nJatketaanko?",
+  "BlocksRemoveNoneFound": "Tältä tietokoneelta ei löytynyt asennettuja estettyjä ohjelmia tai asennustiedostoja (puhdas).",
+  "BlocksRemoveDoneFormat": "Poisto valmis.\r\nPoistettuja sovelluksia: {0}\r\nPoistettuja tiedostoja/kansioita: {1}\r\nSiivottuja automaattikäynnistyksiä/pikakuvakkeita: {2}\r\nAjastettu uudelleenkäynnistykseen (lukittu): {3}",
+  "BlocksRemoveDryRunFormat": "Kokeiluskannaus valmis (mitään ei poistettu).\r\nLöydettyjä sovelluksia: {0}\r\nLöydettyjä tiedostoja/kansioita: {1}\r\nLöydettyjä automaattikäynnistyksiä/pikakuvakkeita: {2}",
+  "ActionRemoveApp": "Ohjelma poistettu",
+  "BalloonRemoved": "Estetty ohjelma poistettu: "
 }

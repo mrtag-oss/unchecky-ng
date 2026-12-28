@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verifierad! Startar installationsprogram...",
   "UpdateChecksumMismatchFormat": "Säkerhetskontrollen misslyckades! SHA-256-kontrollsumman stämmer inte — den hämtade filen har tagits bort.\r\n\r\nFörväntad: {0}\r\nFaktisk: {1}",
   "UpdateDownloadFailedFormat": "Nedladdning av uppdatering misslyckades:\r\n{0}",
-  "ChkRunAsAdmin": "Begär administratörsbehörighet (UAC) som standard"
+  "ChkRunAsAdmin": "Begär administratörsbehörighet (UAC) som standard",
+  "ChkAutoRemoveBlocked": "Ta automatiskt bort blockerad programvara och installationsfiler från datorn",
+  "BlocksRemoveNow": "Sök och ta bort nu",
+  "BlocksRemovingNow": "Söker och tar bort...",
+  "BlocksRemoveConfirm": "UncheckyNG avinstallerar aktiverad blockerad programvara permanent och tar permanent bort dess mappar och installationsfiler (.exe / .msi).\r\n\r\nFortsätt?",
+  "BlocksRemoveNoneFound": "Ingen installerad blockerad programvara eller installationsfiler hittades på den här datorn (rent).",
+  "BlocksRemoveDoneFormat": "Borttagning slutförd.\r\nAvinstallerade appar: {0}\r\nBorttagna filer/mappar: {1}\r\nRensad autostart/genvägar: {2}\r\nSchemalagda vid omstart (låsta): {3}",
+  "BlocksRemoveDryRunFormat": "Testskanning slutförd (inget togs bort).\r\nHittade appar: {0}\r\nHittade filer/mappar: {1}\r\nHittade autostart/genvägar: {2}",
+  "ActionRemoveApp": "App borttagen",
+  "BalloonRemoved": "Blockerad programvara borttagen: "
 }

@@ -13,10 +13,51 @@ public static class ProcessPrivilegeHelper
 
     private static readonly Lazy<bool> CachedIsElevated = new(ComputeIsCurrentProcessElevated);
     private static readonly Lazy<int> CachedSelfIntegrity = new(() => GetProcessIntegrityLevel(Environment.ProcessId));
+    private static readonly Lazy<bool> CachedDebugPrivilege = new(EnableDebugPrivilegeCore);
 
     public static bool IsCurrentProcessElevated => CachedIsElevated.Value;
 
     public static int SelfIntegrityLevel => CachedSelfIntegrity.Value;
+
+    /// <summary>
+    /// Enables SeDebugPrivilege on the current elevated Administrator token so
+    /// ProcessBlocker can cleanly terminate NT AUTHORITY\SYSTEM updater services
+    /// (such as Yandex's service_update.exe). Safe no-op when not elevated.
+    /// </summary>
+    public static bool EnsureDebugPrivilegeEnabled() =>
+        IsCurrentProcessElevated && CachedDebugPrivilege.Value;
+
+    /// <summary>
+    /// Terminates a target process using PROCESS_TERMINATE directly via Win32
+    /// (after enabling SeDebugPrivilege when elevated).
+    /// </summary>
+    public static (bool Killed, int Win32Error) TryTerminateProcessNative(int pid)
+    {
+        if (pid <= 4 || pid == Environment.ProcessId)
+            return (false, 5);
+
+        EnsureDebugPrivilegeEnabled();
+        var hProc = OpenProcess(PROCESS_TERMINATE, false, pid);
+        if (hProc == 0)
+        {
+            var err = Marshal.GetLastWin32Error();
+            // ERROR_INVALID_PARAMETER (87) means process already exited.
+            return err == 87 ? (true, 0) : (false, err);
+        }
+
+        try
+        {
+            if (TerminateProcess(hProc, 1))
+                return (true, 0);
+
+            var err = Marshal.GetLastWin32Error();
+            return err == 5 ? (false, 5) : (true, 0);
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
 
     /// <summary>
     /// Returns true when the target process runs at a strictly higher Windows integrity level
@@ -182,10 +223,59 @@ public static class ProcessPrivilegeHelper
         }
     }
 
+    private static bool EnableDebugPrivilegeCore()
+    {
+        if (!IsCurrentProcessElevated)
+            return false;
+
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out var token))
+            return false;
+
+        try
+        {
+            if (!LookupPrivilegeValueW(null, "SeDebugPrivilege", out var luid))
+                return false;
+
+            var tp = new TOKEN_PRIVILEGES
+            {
+                PrivilegeCount = 1,
+                Luid = luid,
+                Attributes = SE_PRIVILEGE_ENABLED
+            };
+
+            if (!AdjustTokenPrivileges(token, false, ref tp, 0, 0, 0))
+                return false;
+
+            return Marshal.GetLastWin32Error() == 0;
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    private const uint PROCESS_TERMINATE = 0x0001;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
     private const uint TOKEN_QUERY = 0x0008;
+    private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
     private const int TokenIntegrityLevel = 25;
     private const int ProcessCommandLineInformation = 60;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_PRIVILEGES
+    {
+        public uint PrivilegeCount;
+        public LUID Luid;
+        public uint Attributes;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct UNICODE_STRING
@@ -199,11 +289,25 @@ public static class ProcessPrivilegeHelper
     private static extern int NtQueryInformationProcess(
         nint processHandle, int processInformationClass, nint processInformation, int processInformationLength, out int returnLength);
 
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(nint hProcess, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(nint hObject);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out LUID lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool AdjustTokenPrivileges(
+        nint TokenHandle, bool DisableAllPrivileges, ref TOKEN_PRIVILEGES NewState,
+        uint BufferLength, nint PreviousState, nint ReturnLength);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool QueryFullProcessImageNameW(nint hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);

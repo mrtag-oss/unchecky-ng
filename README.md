@@ -14,9 +14,10 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU) and switches `Express / Typical` radio options to `Custom`.
   - **False-positive protection**: protects license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes.
   - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNG shows a single native Windows notification (click it to uncheck the offer / switch back to Custom, or dismiss it to keep your choice) instead of fighting the user in a loop.
-- **App Blocks (Wildcards + Renamed `.exe` Detection)**:
+- **App Blocks & Automatic Removal (Wildcards + Renamed `.exe` Detection)**:
   - Blocks unwanted installers and applications directly inside UncheckyNG (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
   - Supports `*` / `?` process-name wildcards and filename-independent **PE `VersionInfo` metadata + Authenticode publisher signature** detection (`crypt32.dll`, offline with zero network calls) so renamed `.exe` files are still caught.
+  - **Automatic permanent removal** (enabled by default, toggleable in Settings & App Blocks + on-demand **Find and remove now** button): runs official Windows uninstallers silently, removes leftover installation folders (scheduling OS-locked files via `MoveFileEx` on reboot), cleans matching autostart `Run` keys and Desktop/Start Menu shortcuts, and deletes blocked `.exe` / `.msi` installers — hardened with strict protected-system-directory guards.
   - Includes a built-in cleaner for legacy Windows system locks (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
 - **Configurable UAC Elevation (Admin by Default), Instant Tray/Shortcut Open & Reliable Autostart**:
   - Requests Administrator privileges via Windows UAC **by default** when launched fresh (can be toggled on/off anytime in **Settings → Request Administrator privileges (UAC) by default**).
@@ -43,7 +44,7 @@ Requires Windows 10/11 (x64). If [.NET 10 Desktop Runtime](https://dotnet.micros
 
 ## Project Layout
 
-- `src/UncheckyNG.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), process blocker (`ProcessBlocker`, `BinaryMetadataInspector`, `SystemBlockCleaner`), updater (`UpdateChecker`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
+- `src/UncheckyNG.Core` — scanning engine (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), process blocker & remover (`ProcessBlocker`, `BlockedAppRemover`, `BinaryMetadataInspector`, `SystemBlockCleaner`), updater (`UpdateChecker`), `hosts`, rules, and Task Scheduler autostart managers (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNG.App` — system-tray GUI (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 embedded `Locales/*.json` packs) and CLI commands.
 - `installer/UncheckyNG.iss` — native Win32 **Inno Setup 6** installer script (23-language wizard + auto-detection for all 32 app languages, automatic `.NET 10 Desktop Runtime` x64 check & download, clean uninstall).
 - `.github/workflows/release.yml` — GitHub Actions CI/release workflow (builds, runs tests, submits binaries and Inno Setup 6 installer to SignPath Foundation, and publishes GitHub Releases on `v*` tags).
@@ -62,7 +63,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNG.slnx -c Release
 
-# Run the full test suite (32 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC manifest / UpdateChecker SHA-256 / tray & shortcut activation / renamed .exe / 32-language locale)
+# Run the full test suite (33 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

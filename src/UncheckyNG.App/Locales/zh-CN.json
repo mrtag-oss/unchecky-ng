@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 校验通过！正在启动安装程序...",
   "UpdateChecksumMismatchFormat": "安全校验失败！SHA-256 校验和不匹配，已删除下载的文件。\r\n\r\n预期：{0}\r\n实际：{1}",
   "UpdateDownloadFailedFormat": "更新下载失败：\r\n{0}",
-  "ChkRunAsAdmin": "默认请求管理员权限 (UAC)"
+  "ChkRunAsAdmin": "默认请求管理员权限 (UAC)",
+  "ChkAutoRemoveBlocked": "自动从电脑彻底删除已拦截的软件及其安装程序",
+  "BlocksRemoveNow": "立即查找并删除",
+  "BlocksRemovingNow": "正在查找并删除...",
+  "BlocksRemoveConfirm": "UncheckyNG 将永久卸载已启用的拦截软件，并永久删除其文件夹及安装程序文件 (.exe / .msi)。\r\n\r\n是否继续？",
+  "BlocksRemoveNoneFound": "此电脑上未发现已安装的拦截软件或安装程序文件（干净）。",
+  "BlocksRemoveDoneFormat": "删除完成。\r\n已卸载应用：{0}\r\n已删除文件/文件夹：{1}\r\n已清理自启动/快捷方式：{2}\r\n计划重启后删除（被占用）：{3}",
+  "BlocksRemoveDryRunFormat": "试运行扫描完成（未删除任何内容）。\r\n发现应用：{0}\r\n发现文件/文件夹：{1}\r\n发现自启动/快捷方式：{2}",
+  "ActionRemoveApp": "已删除应用",
+  "BalloonRemoved": "已删除拦截软件："
 }

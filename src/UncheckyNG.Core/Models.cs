@@ -17,6 +17,7 @@ public enum ControlAction
     SelectCustomOption,
     Warn,
     BlockProcess,
+    RemoveBlockedApp,
     WarnRechecked,
     WarnCustomReverted
 }
@@ -142,7 +143,10 @@ public sealed record ScanEvent(
     string Reason,
     bool RequiresElevation = false,
     string? ControlKey = null,
-    [property: JsonIgnore] long WindowHandle = 0
+    [property: JsonIgnore] long WindowHandle = 0,
+    [property: JsonIgnore] string? TargetImagePath = null,
+    [property: JsonIgnore] string? TargetMsiPath = null,
+    [property: JsonIgnore] string? MatchedRuleId = null
 );
 
 public sealed class RulesConfig
@@ -205,6 +209,7 @@ public sealed class AppSettings
     public bool StartMinimized { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
     public bool RunAsAdministrator { get; set; } = true;
+    public bool AutoRemoveBlockedApps { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public int ScanIntervalMs { get; set; } = 600;
     public string Language { get; set; } = GetDefaultLanguage();
@@ -224,3 +229,20 @@ public sealed record HostsStatus(
     bool CanWrite,
     string? Error
 );
+
+public sealed record BlockedAppRemovalReport(
+    int UninstalledAppsCount,
+    int DeletedFilesAndDirsCount,
+    int CleanedAutostartAndShortcutsCount,
+    int ScheduledForRebootCount,
+    bool DryRun,
+    IReadOnlyList<string> Details,
+    IReadOnlyList<ScanEvent> Events
+)
+{
+    public int TotalActions =>
+        UninstalledAppsCount +
+        DeletedFilesAndDirsCount +
+        CleanedAutostartAndShortcutsCount +
+        ScheduledForRebootCount;
+}

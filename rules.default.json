@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 9,
+  "schemaVersion": 10,
   "installerWindowClasses": [
     "TWizardForm",
     "TSetupForm",
@@ -359,7 +359,8 @@
         "\\AppData\\Local\\Yandex\\",
         "\\Yandex\\YandexBrowser\\",
         "\\Program Files\\Yandex\\",
-        "\\Program Files (x86)\\Yandex\\"
+        "\\Program Files (x86)\\Yandex\\",
+        "\\ProgramData\\Yandex\\"
       ],
       "commandLinePatterns": [],
       "windowTitlePatterns": [],

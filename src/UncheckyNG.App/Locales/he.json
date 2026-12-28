@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 אומת! מפעיל התקנה...",
   "UpdateChecksumMismatchFormat": "בדיקת האבטחה נכשלה! אי-התאמה ב-SHA-256 — הקובץ שהורד נמחק.\r\n\r\nצפוי: {0}\r\nבפועל: {1}",
   "UpdateDownloadFailedFormat": "הורדת העדכון נכשלה:\r\n{0}",
-  "ChkRunAsAdmin": "בקש הרשאות מנהל (UAC) כברירת מחדל"
+  "ChkRunAsAdmin": "בקש הרשאות מנהל (UAC) כברירת מחדל",
+  "ChkAutoRemoveBlocked": "הסר אוטומטית מהמחשב תוכנות וקבצי התקנה חסומים",
+  "BlocksRemoveNow": "חפש והסר עכשיו",
+  "BlocksRemovingNow": "מחפש ומסיר...",
+  "BlocksRemoveConfirm": "UncheckyNG יסיר לצמיתות תוכנות חסומות מופעלות וימחק לצמיתות את התיקיות וקבצי ההתקנה שלהן (.exe / .msi).\r\n\r\nלהמשיך?",
+  "BlocksRemoveNoneFound": "לא נמצאו תוכנות חסומות מותקנות או קבצי התקנה במחשב זה (נקי).",
+  "BlocksRemoveDoneFormat": "ההסרה הושלמה.\r\nתוכנות שהוסרו: {0}\r\nקבצים/תיקיות שנמחקו: {1}\r\nהפעלה אוטומטית/קיצורי דרך שנוקו: {2}\r\nתוזמנו לאתחול (נעולים): {3}",
+  "BlocksRemoveDryRunFormat": "סריקת ניסיון הושלמה (לא נמחק דבר).\r\nתוכנות שנמצאו: {0}\r\nקבצים/תיקיות שנמצאו: {1}\r\nהפעלה אוטומטית/קיצורי דרך שנמצאו: {2}",
+  "ActionRemoveApp": "תוכנה הוסרה",
+  "BalloonRemoved": "תוכנה חסומה הוסרה: "
 }

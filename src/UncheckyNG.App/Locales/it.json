@@ -125,5 +125,14 @@
   "UpdateStatusVerifiedLaunching": "SHA-256 verificato! Avvio dell'installazione...",
   "UpdateChecksumMismatchFormat": "Controllo di sicurezza non riuscito! Il checksum SHA-256 non corrisponde — il file scaricato è stato eliminato.\r\n\r\nAtteso: {0}\r\nEffettivo: {1}",
   "UpdateDownloadFailedFormat": "Download dell'aggiornamento non riuscito:\r\n{0}",
-  "ChkRunAsAdmin": "Richiedi privilegi di amministratore (UAC) per impostazione predefinita"
+  "ChkRunAsAdmin": "Richiedi privilegi di amministratore (UAC) per impostazione predefinita",
+  "ChkAutoRemoveBlocked": "Rimuovi automaticamente dal PC il software e i programmi di installazione bloccati",
+  "BlocksRemoveNow": "Cerca e rimuovi ora",
+  "BlocksRemovingNow": "Ricerca e rimozione...",
+  "BlocksRemoveConfirm": "UncheckyNG disinstallerà definitivamente il software bloccato abilitato ed eliminerà permanentemente le relative cartelle e i file di installazione (.exe / .msi).\r\n\r\nContinuare?",
+  "BlocksRemoveNoneFound": "Nessun software o programma di installazione bloccato trovato su questo PC (pulito).",
+  "BlocksRemoveDoneFormat": "Rimozione completata.\r\nApp disinstallate: {0}\r\nFile/cartelle eliminati: {1}\r\nAvvio automatico/collegamenti puliti: {2}\r\nPianificati al riavvio (bloccati): {3}",
+  "BlocksRemoveDryRunFormat": "Scansione di prova completata (nulla eliminato).\r\nApp trovate: {0}\r\nFile/cartelle trovati: {1}\r\nAvvio automatico/collegamenti trovati: {2}",
+  "ActionRemoveApp": "App rimossa",
+  "BalloonRemoved": "Software bloccato rimosso: "
 }
