@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Entfernung abgeschlossen.\r\nDeinstallierte Programme: {0}\r\nGelöschte Dateien/Ordner: {1}\r\nBereinigte Autostarts/Verknüpfungen: {2}\r\nBeim Neustart vorgemerkt (gesperrt): {3}",
   "BlocksRemoveDryRunFormat": "Testlauf abgeschlossen (nichts gelöscht).\r\nGefundene Programme: {0}\r\nGefundene Dateien/Ordner: {1}\r\nGefundene Autostarts/Verknüpfungen: {2}",
   "ActionRemoveApp": "App entfernt",
-  "BalloonRemoved": "Blockierte Software entfernt: "
+  "BalloonRemoved": "Blockierte Software entfernt: ",
+  "ActionDeclineOffer": "Angebot abgelehnt",
+  "BalloonDeclinedOffer": "Optionales Angebot abgelehnt: "
 }

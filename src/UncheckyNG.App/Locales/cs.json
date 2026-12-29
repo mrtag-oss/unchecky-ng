@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Odstranění dokončeno.\r\nOdinstalováno aplikací: {0}\r\nSmazáno souborů/složek: {1}\r\nVyčištěno spouštění/zástupců: {2}\r\nNaplánováno po restartu (uzamčené): {3}",
   "BlocksRemoveDryRunFormat": "Testovací skenování dokončeno (nic nebylo smazáno).\r\nNalezeno aplikací: {0}\r\nNalezeno souborů/složek: {1}\r\nNalezeno spouštění/zástupců: {2}",
   "ActionRemoveApp": "Odstraněná aplikace",
-  "BalloonRemoved": "Odstraněn blokovaný software: "
+  "BalloonRemoved": "Odstraněn blokovaný software: ",
+  "ActionDeclineOffer": "Nabídka odmítnuta",
+  "BalloonDeclinedOffer": "Volitelná nabídka odmítnuta: "
 }

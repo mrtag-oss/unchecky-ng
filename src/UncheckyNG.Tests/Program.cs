@@ -1564,64 +1564,84 @@ internal static class Program
         Test("SingleInstanceActivator and WmShowExistingWindow restore hidden MainForm from tray cleanly", () =>
         {
             var uniqueEvent = $@"Local\UncheckyNG.TestActivate.{Guid.NewGuid():N}";
-            using var form = new MainForm(forceMinimized: true);
-            form.StartPosition = FormStartPosition.Manual;
-            form.Location = new Point(-2400, -2400);
-
-            using var activator = new SingleInstanceActivator(() =>
-            {
-                try
-                {
-                    if (!form.IsDisposed && form.IsHandleCreated)
-                        form.BeginInvoke(form.ShowAndActivate);
-                }
-                catch { }
-            }, uniqueEvent);
-
             var stayedHiddenInitially = false;
+            var signaled = false;
             var restoredByShortcutEvent = false;
             var restoredByTrayClick = false;
             var restoredByWmFallback = false;
+            Exception? threadEx = null;
 
-            var stage = 0;
-            var timer = new System.Windows.Forms.Timer { Interval = 90 };
-            timer.Tick += (_, _) =>
+            // Run Application.Run(MainForm) on a dedicated STA thread so its Application.ExitThread()
+            // and ApplicationContext WM_QUIT never leak into subsequent WinForms tests on the main thread.
+            var staThread = new Thread(() =>
             {
-                stage++;
-                if (stage == 1)
+                try
                 {
-                    stayedHiddenInitially = !form.Visible;
-                    var signaled = SingleInstanceActivator.SignalExistingInstance(uniqueEvent, allowBroadcastFallback: false);
-                    AssertTrue(signaled, "SignalExistingInstance reached running activator event");
+                    using var form = new MainForm(forceMinimized: true);
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-2400, -2400);
+
+                    using var activator = new SingleInstanceActivator(() =>
+                    {
+                        try
+                        {
+                            if (!form.IsDisposed && form.IsHandleCreated)
+                                form.BeginInvoke(form.ShowAndActivate);
+                        }
+                        catch { }
+                    }, uniqueEvent);
+
+                    var stage = 0;
+                    var timer = new System.Windows.Forms.Timer { Interval = 90 };
+                    timer.Tick += (_, _) =>
+                    {
+                        stage++;
+                        if (stage == 1)
+                        {
+                            stayedHiddenInitially = !form.Visible;
+                            signaled = SingleInstanceActivator.SignalExistingInstance(uniqueEvent, allowBroadcastFallback: false);
+                        }
+                        else if (stage == 4)
+                        {
+                            restoredByShortcutEvent = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                            // Hide back to tray and restore via tray click path (ShowAndActivate)
+                            form.Hide();
+                            form.ShowInTaskbar = false;
+                            form.ShowAndActivate();
+                        }
+                        else if (stage == 6)
+                        {
+                            restoredByTrayClick = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                            // Hide back to tray and test cross-UIPI WM fallback path
+                            form.Hide();
+                            form.ShowInTaskbar = false;
+                            PostMessageW(form.Handle, (uint)SingleInstanceActivator.WmShowExistingWindow, 0, 0);
+                        }
+                        else if (stage >= 9)
+                        {
+                            restoredByWmFallback = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
+                            timer.Stop();
+                            Application.ExitThread();
+                        }
+                    };
+                    timer.Start();
+                    Application.Run(form);
+                    timer.Dispose();
                 }
-                else if (stage == 4)
+                catch (Exception ex)
                 {
-                    restoredByShortcutEvent = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
-                    // Hide back to tray and restore via tray click path (ShowAndActivate)
-                    form.Hide();
-                    form.ShowInTaskbar = false;
-                    form.ShowAndActivate();
+                    threadEx = ex;
                 }
-                else if (stage == 6)
-                {
-                    restoredByTrayClick = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
-                    // Hide back to tray and test cross-UIPI WM fallback path
-                    form.Hide();
-                    form.ShowInTaskbar = false;
-                    PostMessageW(form.Handle, (uint)SingleInstanceActivator.WmShowExistingWindow, 0, 0);
-                }
-                else if (stage >= 9)
-                {
-                    restoredByWmFallback = form.Visible && form.ShowInTaskbar && form.WindowState != FormWindowState.Minimized;
-                    timer.Stop();
-                    Application.ExitThread();
-                }
-            };
-            timer.Start();
-            Application.Run(form);
-            timer.Dispose();
+            })
+            { IsBackground = true };
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            AssertTrue(staThread.Join(TimeSpan.FromSeconds(15)), "SingleInstanceActivator STA UI test completed within 15s");
+            if (threadEx is not null)
+                throw threadEx;
 
             AssertTrue(stayedHiddenInitially, "MainForm started hidden in tray");
+            AssertTrue(signaled, "SignalExistingInstance reached running activator event");
             AssertTrue(restoredByShortcutEvent, "Shortcut launch (SingleInstanceActivator) opened hidden MainForm");
             AssertTrue(restoredByTrayClick, "Tray click (ShowAndActivate) restored MainForm after closing to tray");
             AssertTrue(restoredByWmFallback, "WmShowExistingWindow fallback restored hidden MainForm");
@@ -1755,6 +1775,343 @@ internal static class Program
                     Directory.Delete(sandbox, recursive: true);
                 }
                 catch { }
+            }
+        });
+
+        Test("Standalone optional-offer pages (uTorrent/DotSetup: McAfee, Avast, CCleaner) auto-click Skip All / Decline while protecting main EULA", () =>
+        {
+            var utorrentWin = new WindowCandidate(9001, 4242, "utorrent_installer", "WindowsForms10.Window.8.app.0.1", "uTorrentClassic Installer");
+
+            // 1. Unit tests: McAfee WebAdvisor with Skip All + Decline + Accept -> clicks Skip All
+            var mcafeePage = """
+                McAfee WebAdvisor OPTIONAL OFFER
+                When you click "Accept", you agree to the installation of "McAfee® WebAdvisor" and that you have read the Privacy Policy and agree to the terms of its End User License Agreement.
+                """;
+            var dMcafee = classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Skip All", "Accept"], mcafeePage);
+            AssertTrue(dMcafee is not null, "McAfee offer page detected");
+            AssertEq("Skip All", dMcafee!.TargetButtonText, "McAfee prefers Skip All over Decline");
+            AssertTrue(dMcafee.IsSkipAll, "McAfee decision flagged IsSkipAll");
+            AssertEq("brand:mcafee", dMcafee.OfferFingerprint, "McAfee offer fingerprint");
+
+            // 2. Unit tests: Avast Free Antivirus with Skip All + Decline + Accept -> clicks Skip All
+            var avastPage = """
+                OPTIONAL OFFER Avast Free Antivirus
+                When you click "Accept", you agree to the installation of "Avast Free Antivirus" and that you have read the Privacy Policy.
+                """;
+            var dAvast = classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Skip All", "Accept"], avastPage);
+            AssertTrue(dAvast is not null && dAvast.TargetButtonText == "Skip All" && dAvast.OfferFingerprint == "brand:avast",
+                "Avast offer page clicks Skip All");
+
+            // 3. Unit tests: CCleaner last offer page with ONLY Decline + Accept (no Skip All) -> clicks Decline
+            var ccleanerPage = """
+                CCleaner OPTIONAL OFFER
+                Clean, optimize and tune up your PC for FREE!
+                When you click "Accept", you agree to the installation of "CCleaner" and that you have read the Privacy Policy and agree to the terms of its End User License Agreement.
+                """;
+            var dCcleaner = classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Accept"], ccleanerPage);
+            AssertTrue(dCcleaner is not null, "CCleaner offer page detected without Skip All");
+            AssertEq("Decline", dCcleaner!.TargetButtonText, "CCleaner clicks Decline");
+            AssertFalse(dCcleaner.IsSkipAll, "CCleaner decision is single-offer Decline");
+            AssertEq("brand:ccleaner", dCcleaner.OfferFingerprint, "CCleaner offer fingerprint");
+
+            // 4. Unit tests: Main app EULA is NEVER declined
+            var mainEula = """
+                uTorrentClassic End User License Agreement
+                Please read this license agreement carefully before installing uTorrentClassic.
+                """;
+            AssertTrue(classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Accept"], mainEula) is null,
+                "Main app EULA with Decline+Accept is never declined");
+
+            var selfProductEula = """
+                When you click "Accept", you agree to the installation of "uTorrentClassic" and its End User License Agreement.
+                """;
+            AssertTrue(classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Accept"], selfProductEula) is null,
+                "EULA naming the installer's own product is never declined");
+
+            var electronChromiumEula = new WindowCandidate(9002, 4243, "myapp_setup", "#32770", "MyApp Setup");
+            var longLegalEula = new string('A', 460) + " GRANT OF LICENSE WARRANTY DISCLAIMER This software incorporates Chromium under the MIT License and Apache License third-party notices.";
+            AssertTrue(classifier.ClassifyOfferPageButtons(electronChromiumEula, ["Decline", "Accept"], longLegalEula) is null,
+                "Long legal EULA mentioning Chromium is never declined");
+
+            AssertTrue(classifier.ClassifyOfferPageButtons(utorrentWin, ["Decline", "Back"], ccleanerPage) is null,
+                "Non-accept dialog (Decline + Back) is ignored");
+            AssertTrue(classifier.ClassifyOfferPageButtons(utorrentWin, ["Accept"], ccleanerPage) is null,
+                "Single Accept button without Decline/Skip All is ignored");
+
+            // 5. Rules migration populates new offer button patterns for older user rules.json
+            var tmpRulesPath = Path.Combine(Path.GetTempPath(), $"UncheckyNGRulesMig_{Guid.NewGuid():N}.json");
+            try
+            {
+                RulesStore.Save(new RulesConfig { SchemaVersion = 10 }, tmpRulesPath);
+                var migrated = RulesStore.LoadOrCreate(tmpRulesPath);
+                AssertEq(DefaultRules.CurrentSchemaVersion, migrated.SchemaVersion, "Migrated rules to schema v12");
+                AssertTrue(migrated.OfferSkipAllButtonPatterns.Count > 0 &&
+                           migrated.OfferDeclineButtonPatterns.Count > 0 &&
+                           migrated.OfferAcceptButtonPatterns.Count > 0 &&
+                           migrated.OfferBackButtonPatterns.Count > 0 &&
+                           migrated.OfferPageContextPatterns.Count > 0,
+                    "Migration populated all 5 optional-offer pattern lists");
+            }
+            finally
+            {
+                try { if (File.Exists(tmpRulesPath)) File.Delete(tmpRulesPath); } catch { }
+            }
+
+            // 6. Live WinForms + UIA multi-page wizard test (flat blue buttons like uTorrent/DotSetup, reusing HWNDs)
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNG.Tests");
+            var liveScanner = new WindowScanner(new InstallerClassifier(testRules));
+
+            using var form = new Form
+            {
+                Text = "uTorrentClassic Installer",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(140, 140),
+                Size = new Size(560, 260),
+                ShowInTaskbar = false,
+                Opacity = 0.01
+            };
+
+            var lblBody = new Label
+            {
+                Location = new Point(16, 16),
+                Size = new Size(510, 140),
+                Text = mcafeePage
+            };
+            var btnDecline = new Button { Text = "Decline", FlatStyle = FlatStyle.Flat, Location = new Point(16, 175), Size = new Size(100, 32) };
+            var btnSkipAll = new Button { Text = "Skip All", FlatStyle = FlatStyle.Flat, Location = new Point(126, 175), Size = new Size(100, 32) };
+            var btnAccept = new Button { Text = "Accept", FlatStyle = FlatStyle.Flat, Location = new Point(426, 175), Size = new Size(100, 32) };
+
+            var declineClicks = 0;
+            var skipAllClicks = 0;
+            var acceptClicks = 0;
+            btnDecline.Click += (_, _) => declineClicks++;
+            btnSkipAll.Click += (_, _) => skipAllClicks++;
+            btnAccept.Click += (_, _) => acceptClicks++;
+
+            form.Controls.AddRange([lblBody, btnDecline, btnSkipAll, btnAccept]);
+            form.Show();
+            Application.DoEvents();
+            var hwnd = form.Handle;
+
+            try
+            {
+                // Page 1: McAfee WebAdvisor -> clicks Skip All
+                var t1 = Task.Run(() => liveScanner.ScanSingleWindow(hwnd, dryRun: false));
+                PumpUntilDone(t1);
+                var ev1 = t1.Result;
+                AssertEq(1, skipAllClicks, "Live Page 1 (McAfee) clicked Skip All once");
+                AssertEq(0, declineClicks, "Live Page 1 did not click Decline");
+                AssertEq(0, acceptClicks, "Live Page 1 did not click Accept");
+                AssertTrue(ev1.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied), "Live Page 1 logged Applied DeclineOffer");
+
+                // Page 2: CCleaner (Skip All hidden, SAME Decline/Accept HWNDs!)
+                btnSkipAll.Visible = false;
+                lblBody.Text = ccleanerPage;
+                Application.DoEvents();
+
+                // Verify transition cooldown blocks immediate double-click
+                var tCooldown = Task.Run(() => liveScanner.ScanSingleWindow(hwnd, dryRun: false));
+                PumpUntilDone(tCooldown);
+                AssertEq(0, declineClicks, "Transition cooldown deferred immediate click on Page 2");
+
+                // After cooldown elapses -> CCleaner Decline clicked cleanly
+                liveScanner.OfferClickCooldownMs = 0;
+                var t2 = Task.Run(() => liveScanner.ScanSingleWindow(hwnd, dryRun: false));
+                PumpUntilDone(t2);
+                var ev2 = t2.Result;
+                AssertEq(1, declineClicks, "Live Page 2 (CCleaner) clicked Decline once on reused HWND");
+                AssertEq(0, acceptClicks, "Live Page 2 did not click Accept");
+                AssertTrue(ev2.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied), "Live Page 2 logged Applied DeclineOffer");
+
+                // Page 3: Main app EULA (SAME Decline/Accept HWNDs!) -> MUST NOT click Decline
+                lblBody.Text = mainEula;
+                Application.DoEvents();
+                var t3 = Task.Run(() => liveScanner.ScanSingleWindow(hwnd, dryRun: false));
+                PumpUntilDone(t3);
+                AssertEq(1, declineClicks, "Live Page 3 (Main app EULA) was NOT declined");
+                AssertEq(0, t3.Result.Count, "Live Page 3 emitted zero events");
+            }
+            finally
+            {
+                form.Close();
+            }
+        });
+
+        Test("Optional-offer screens are also skipped when navigating Back to a previous wizard page or revisiting an offer", () =>
+        {
+            var win = new WindowCandidate(9101, 5151, "wizard_setup", "WindowsForms10.Window.8.app.0.1", "DemoApp Installer");
+            var mcafeeText = """
+                McAfee WebAdvisor OPTIONAL OFFER
+                When you click "Accept", you agree to the installation of "McAfee® WebAdvisor".
+                """;
+            var ccleanerText = """
+                CCleaner OPTIONAL OFFER
+                When you click "Accept", you agree to the installation of "CCleaner".
+                """;
+            var eulaText = """
+                DemoApp End User License Agreement
+                Please read this license agreement carefully before installing DemoApp.
+                """;
+            var optionsText = "Choose installation options for DemoApp.";
+
+            // 1. Unit tests for preferBackNavigation
+            var backDecision = classifier.ClassifyOfferPageButtons(win, ["< Back", "Decline", "Skip All", "Accept"], mcafeeText, preferBackNavigation: true);
+            AssertTrue(backDecision is not null && backDecision.IsBackNavigation && backDecision.TargetButtonText == "< Back",
+                "preferBackNavigation picks '< Back' on confirmed offer screen");
+
+            var backRuDecision = classifier.ClassifyOfferPageButtons(win, ["< Назад", "Отклонить", "Принять"], ccleanerText, preferBackNavigation: true);
+            AssertTrue(backRuDecision is not null && backRuDecision.IsBackNavigation && backRuDecision.TargetButtonText == "< Назад",
+                "preferBackNavigation picks '< Назад' on Russian offer screen");
+
+            var noBackFallback = classifier.ClassifyOfferPageButtons(win, ["Decline", "Skip All", "Accept"], mcafeeText, preferBackNavigation: true);
+            AssertTrue(noBackFallback is not null && !noBackFallback.IsBackNavigation && noBackFallback.TargetButtonText == "Skip All",
+                "Falls back to Skip All when offer screen has no Back button");
+
+            AssertTrue(classifier.ClassifyOfferPageButtons(win, ["< Back", "Decline", "Accept"], eulaText, preferBackNavigation: true) is null,
+                "EULA is NEVER touched even when preferBackNavigation=true");
+
+            // 2. Live multi-page wizard with Back button on offer chain:
+            //    EULA -> McAfee (Decline) -> CCleaner (Decline) -> Options -> [user clicks Back] -> CCleaner (Back!) -> McAfee (Back!) -> EULA -> [user clicks Next] -> McAfee (Decline!)
+            var testRules = DefaultRules.Create();
+            testRules.ExcludedProcesses.Remove("UncheckyNG.Tests");
+            var liveScanner = new WindowScanner(new InstallerClassifier(testRules)) { OfferClickCooldownMs = 0 };
+
+            using var form = new Form
+            {
+                Text = "DemoApp Installer",
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(160, 160),
+                Size = new Size(560, 260),
+                ShowInTaskbar = false,
+                Opacity = 0.01
+            };
+
+            var lblBody = new Label { Location = new Point(16, 16), Size = new Size(510, 130) };
+            var btnBack = new Button { Text = "< Back", FlatStyle = FlatStyle.Flat, Location = new Point(16, 175), Size = new Size(90, 32) };
+            var btnDecline = new Button { Text = "Decline", FlatStyle = FlatStyle.Flat, Location = new Point(116, 175), Size = new Size(90, 32) };
+            var btnSkipAll = new Button { Text = "Skip All", FlatStyle = FlatStyle.Flat, Location = new Point(216, 175), Size = new Size(90, 32) };
+            var btnAccept = new Button { Text = "Accept", FlatStyle = FlatStyle.Flat, Location = new Point(436, 175), Size = new Size(90, 32) };
+
+            var backClicks = 0;
+            var declineClicks = 0;
+            var skipAllClicks = 0;
+            btnBack.Click += (_, _) => backClicks++;
+            btnDecline.Click += (_, _) => declineClicks++;
+            btnSkipAll.Click += (_, _) => skipAllClicks++;
+
+            form.Controls.AddRange([lblBody, btnBack, btnDecline, btnSkipAll, btnAccept]);
+            form.Show();
+            Application.DoEvents();
+            var hwnd = form.Handle;
+
+            void ShowEula()
+            {
+                lblBody.Text = eulaText;
+                btnBack.Visible = true;
+                btnDecline.Visible = true;
+                btnSkipAll.Visible = false;
+                btnAccept.Text = "Accept";
+                btnAccept.Visible = true;
+                Application.DoEvents();
+            }
+
+            void ShowOffer(string body, bool showBack, bool showSkipAll)
+            {
+                lblBody.Text = body;
+                btnBack.Visible = showBack;
+                btnDecline.Visible = true;
+                btnSkipAll.Visible = showSkipAll;
+                btnAccept.Text = "Accept";
+                btnAccept.Visible = true;
+                Application.DoEvents();
+            }
+
+            void ShowOptions()
+            {
+                lblBody.Text = optionsText;
+                btnBack.Visible = true;
+                btnDecline.Visible = false;
+                btnSkipAll.Visible = false;
+                btnAccept.Text = "Next";
+                btnAccept.Visible = true;
+                Application.DoEvents();
+            }
+
+            IReadOnlyList<ScanEvent> ScanNow()
+            {
+                var t = Task.Run(() => liveScanner.ScanSingleWindow(hwnd, dryRun: false));
+                PumpUntilDone(t);
+                Application.DoEvents();
+                return t.Result;
+            }
+
+            try
+            {
+                // Step 1: EULA (pre-offer page) -> untouched
+                ShowEula();
+                AssertEq(0, ScanNow().Count, "Step 1 (EULA): untouched");
+
+                // Step 2: Forward to McAfee (with Back + Decline + Accept) -> clicks Decline
+                ShowOffer(mcafeeText, showBack: true, showSkipAll: false);
+                var evFwd1 = ScanNow();
+                AssertEq(1, declineClicks, "Step 2 (McAfee forward): clicked Decline");
+                AssertEq(0, backClicks, "Step 2 (McAfee forward): did not click Back");
+                AssertTrue(evFwd1.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied), "Step 2 logged DeclineOffer");
+
+                // Staying on McAfee without page transition must NOT spam clicks
+                AssertEq(0, ScanNow().Count, "Staying on same McAfee page does not re-click");
+                AssertEq(1, declineClicks, "Decline click count unchanged while page stays on McAfee");
+
+                // Step 3: Forward to CCleaner -> clicks Decline
+                ShowOffer(ccleanerText, showBack: true, showSkipAll: false);
+                var evFwd2 = ScanNow();
+                AssertEq(2, declineClicks, "Step 3 (CCleaner forward): clicked Decline");
+                AssertTrue(evFwd2.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied), "Step 3 logged DeclineOffer");
+
+                // Step 4: Land on Options (post-offer page) -> untouched
+                ShowOptions();
+                AssertEq(0, ScanNow().Count, "Step 4 (Options post-offer): untouched");
+
+                // Step 5: User clicks Back on Options -> lands back on CCleaner -> UncheckyNG clicks '< Back'!
+                ShowOffer(ccleanerText, showBack: true, showSkipAll: false);
+                var evBack1 = ScanNow();
+                AssertEq(1, backClicks, "Step 5 (Back from Options -> CCleaner): clicked '< Back' to return to previous window");
+                AssertEq(2, declineClicks, "Step 5 did not bounce forward with Decline");
+                AssertTrue(evBack1.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied && e.ControlText.StartsWith("< Back")),
+                    "Step 5 logged Back skip event");
+
+                // Step 6: Chained back navigation -> lands on McAfee -> UncheckyNG clicks '< Back' again!
+                ShowOffer(mcafeeText, showBack: true, showSkipAll: false);
+                var evBack2 = ScanNow();
+                AssertEq(2, backClicks, "Step 6 (Chained Back -> McAfee): clicked '< Back' again");
+                AssertEq(2, declineClicks, "Step 6 did not click Decline");
+                AssertTrue(evBack2.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied && e.ControlText.StartsWith("< Back")),
+                    "Step 6 logged chained Back skip event");
+
+                // Step 7: Back on EULA -> untouched, resets back-skipping state
+                ShowEula();
+                AssertEq(0, ScanNow().Count, "Step 7 (Returned to EULA): untouched");
+
+                // Step 8: User advances forward from EULA again -> McAfee (with Skip All, no Back, like uTorrent) -> re-skips forward!
+                ShowOffer(mcafeeText, showBack: false, showSkipAll: true);
+                var evReFwd = ScanNow();
+                AssertEq(1, skipAllClicks, "Step 8 (Forward again from EULA -> McAfee): re-clicked Skip All cleanly");
+                AssertEq(2, backClicks, "Step 8 did not click Back");
+                AssertTrue(evReFwd.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied && e.ControlText.StartsWith("Skip All")),
+                    "Step 8 logged re-skipped Skip All event");
+
+                // Step 9: Back from Options onto SkipAll-skipped offer with NO Back button (uTorrent style) -> still skips via Skip All!
+                ShowOptions();
+                AssertEq(0, ScanNow().Count, "Step 9a (Options after Skip All): untouched");
+                ShowOffer(mcafeeText, showBack: false, showSkipAll: true);
+                var evNoBackRevisit = ScanNow();
+                AssertEq(2, skipAllClicks, "Step 9b (Revisited offer with no Back button): re-clicked Skip All");
+                AssertTrue(evNoBackRevisit.Any(e => e.Action == ControlAction.DeclineOffer && e.Applied), "Step 9b logged DeclineOffer");
+            }
+            finally
+            {
+                form.Close();
             }
         });
 
@@ -2112,6 +2469,8 @@ internal static class Program
         {
             _failed++;
             Console.WriteLine($"  [FAIL] {name} -> {ex.Message}");
+            if (ex is not Exception || ex.GetType() != typeof(Exception))
+                Console.WriteLine($"         {ex}");
         }
     }
 }

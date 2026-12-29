@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "제거 완료.\r\n제거된 앱: {0}\r\n삭제된 파일/폴더: {1}\r\n정리된 자동 실행/바로 가기: {2}\r\n재부팅 시 삭제 예약(잠김): {3}",
   "BlocksRemoveDryRunFormat": "테스트 검사 완료(삭제되지 않음).\r\n발견된 앱: {0}\r\n발견된 파일/폴더: {1}\r\n발견된 자동 실행/바로 가기: {2}",
   "ActionRemoveApp": "앱 제거됨",
-  "BalloonRemoved": "차단된 소프트웨어 제거됨: "
+  "BalloonRemoved": "차단된 소프트웨어 제거됨: ",
+  "ActionDeclineOffer": "제안 거절",
+  "BalloonDeclinedOffer": "선택적 제안을 거절했습니다: "
 }

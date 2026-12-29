@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Borttagning slutförd.\r\nAvinstallerade appar: {0}\r\nBorttagna filer/mappar: {1}\r\nRensad autostart/genvägar: {2}\r\nSchemalagda vid omstart (låsta): {3}",
   "BlocksRemoveDryRunFormat": "Testskanning slutförd (inget togs bort).\r\nHittade appar: {0}\r\nHittade filer/mappar: {1}\r\nHittade autostart/genvägar: {2}",
   "ActionRemoveApp": "App borttagen",
-  "BalloonRemoved": "Blockerad programvara borttagen: "
+  "BalloonRemoved": "Blockerad programvara borttagen: ",
+  "ActionDeclineOffer": "Erbjudande avvisat",
+  "BalloonDeclinedOffer": "Valfritt erbjudande avvisat: "
 }

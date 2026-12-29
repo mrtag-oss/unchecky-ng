@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Verwijdering voltooid.\r\nVerwijderde apps: {0}\r\nGewiste bestanden/mappen: {1}\r\nOpgeschoonde autostart/snelkoppelingen: {2}\r\nGepland bij herstart (vergrendeld): {3}",
   "BlocksRemoveDryRunFormat": "Proefscan voltooid (niets verwijderd).\r\nGevonden apps: {0}\r\nGevonden bestanden/mappen: {1}\r\nGevonden autostart/snelkoppelingen: {2}",
   "ActionRemoveApp": "App verwijderd",
-  "BalloonRemoved": "Geblokkeerde software verwijderd: "
+  "BalloonRemoved": "Geblokkeerde software verwijderd: ",
+  "ActionDeclineOffer": "Aanbieding geweigerd",
+  "BalloonDeclinedOffer": "Optionele aanbieding geweigerd: "
 }

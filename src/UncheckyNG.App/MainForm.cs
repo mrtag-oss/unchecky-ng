@@ -644,6 +644,7 @@ public sealed class MainForm : Form
                     {
                         ControlAction.Uncheck => _t.BalloonUnchecked,
                         ControlAction.SelectCustomOption => _t.BalloonCustom,
+                        ControlAction.DeclineOffer => _t.BalloonDeclinedOffer,
                         ControlAction.BlockProcess => _t.BalloonBlocked,
                         ControlAction.RemoveBlockedApp => _t.BalloonRemoved,
                         _ => _t.BalloonWarn
@@ -702,6 +703,7 @@ public sealed class MainForm : Form
             {
                 ControlAction.Uncheck => _t.ActionUncheck,
                 ControlAction.SelectCustomOption => _t.ActionCustom,
+                ControlAction.DeclineOffer => _t.ActionDeclineOffer,
                 ControlAction.BlockProcess => _t.ActionBlock,
                 ControlAction.RemoveBlockedApp => _t.ActionRemoveApp,
                 ControlAction.WarnRechecked => _t.ActionWarnRechecked,

@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Eemaldamine lõpetatud.\r\nDesinstallitud rakendusi: {0}\r\nKustutatud faile/kaustu: {1}\r\nPuhastatud automaatkäivitusi/otseteid: {2}\r\nMääratud taaskäivitamisel kustutamiseks (lukus): {3}",
   "BlocksRemoveDryRunFormat": "Proovikontroll lõpetatud (midagi ei kustutatud).\r\nLeitud rakendusi: {0}\r\nLeitud faile/kaustu: {1}\r\nLeitud automaatkäivitusi/otseteid: {2}",
   "ActionRemoveApp": "Rakendus eemaldatud",
-  "BalloonRemoved": "Blokeeritud tarkvara eemaldatud: "
+  "BalloonRemoved": "Blokeeritud tarkvara eemaldatud: ",
+  "ActionDeclineOffer": "Pakkumine tagasi lükatud",
+  "BalloonDeclinedOffer": "Valikuline pakkumine tagasi lükatud: "
 }

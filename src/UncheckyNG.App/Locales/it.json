@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Rimozione completata.\r\nApp disinstallate: {0}\r\nFile/cartelle eliminati: {1}\r\nAvvio automatico/collegamenti puliti: {2}\r\nPianificati al riavvio (bloccati): {3}",
   "BlocksRemoveDryRunFormat": "Scansione di prova completata (nulla eliminato).\r\nApp trovate: {0}\r\nFile/cartelle trovati: {1}\r\nAvvio automatico/collegamenti trovati: {2}",
   "ActionRemoveApp": "App rimossa",
-  "BalloonRemoved": "Software bloccato rimosso: "
+  "BalloonRemoved": "Software bloccato rimosso: ",
+  "ActionDeclineOffer": "Offerta rifiutata",
+  "BalloonDeclinedOffer": "Offerta facoltativa rifiutata: "
 }

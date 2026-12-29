@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Penghapusan selesai.\r\nAplikasi dicopot: {0}\r\nFile/folder dihapus: {1}\r\nAutostart/pintasan dibersihkan: {2}\r\nDijadwalkan saat mulai ulang (terkunci): {3}",
   "BlocksRemoveDryRunFormat": "Pemindaian simulasi selesai (tidak ada yang dihapus).\r\nAplikasi ditemukan: {0}\r\nFile/folder ditemukan: {1}\r\nAutostart/pintasan ditemukan: {2}",
   "ActionRemoveApp": "Aplikasi dihapus",
-  "BalloonRemoved": "Perangkat lunak diblokir dihapus: "
+  "BalloonRemoved": "Perangkat lunak diblokir dihapus: ",
+  "ActionDeclineOffer": "Tawaran ditolak",
+  "BalloonDeclinedOffer": "Tawaran opsional ditolak: "
 }

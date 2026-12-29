@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Šalinimas baigtas.\r\nPašalinta programų: {0}\r\nIštrinta failų/aplankų: {1}\r\nIšvalyta automatinio paleidimo/nuorodų: {2}\r\nSuplanuota ištrinti po paleidimo iš naujo (užrakinta): {3}",
   "BlocksRemoveDryRunFormat": "Bandomasis nuskaitymas baigtas (nieko neištrinta).\r\nRasta programų: {0}\r\nRasta failų/aplankų: {1}\r\nRasta automatinio paleidimo/nuorodų: {2}",
   "ActionRemoveApp": "Pašalinta programa",
-  "BalloonRemoved": "Pašalinta blokuojama programa: "
+  "BalloonRemoved": "Pašalinta blokuojama programa: ",
+  "ActionDeclineOffer": "Pasiūlymas atmestas",
+  "BalloonDeclinedOffer": "Papildomas pasiūlymas atmestas: "
 }

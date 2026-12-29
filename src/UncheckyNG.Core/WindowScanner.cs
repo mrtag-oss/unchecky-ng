@@ -24,12 +24,39 @@ public sealed class WindowScanner
         string? UiaRuntimeId
     );
 
+    private sealed record OfferButtonCandidate(
+        string Text,
+        string NormalizedText,
+        nint Hwnd,
+        AutomationElement? UiaElement,
+        string? UiaRuntimeId
+    );
+
+    private sealed class OfferWindowState
+    {
+        public bool CurrentlyOnOfferPage;
+        public string? ActiveOfferKey;
+        public bool AwaitingPostOfferPage;
+        public bool LastForwardWasSkipAll;
+        public string? SkipAllPostOfferHash;
+        public bool IsSkippingBackward;
+        public int TotalAutoOfferClicks;
+        public string? LastNonOfferPageHash;
+        public HashSet<string> PreviouslyDeclinedFingerprints { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> PreOfferPageHashes { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> PostOfferPageHashes { get; } = new(StringComparer.Ordinal);
+    }
+
+    private const int MaxAutoOfferClicksPerWindow = 24;
+
     private readonly InstallerClassifier _classifier;
     private readonly HashSet<string> _handledControls = new(StringComparer.Ordinal);
     private readonly HashSet<nint> _seenWindows = [];
     private readonly HashSet<string> _warnedUipiControls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrackedUncheckedControl> _uncheckedOfferControls = new(StringComparer.Ordinal);
     private readonly HashSet<string> _warnedRecheckedControls = new(StringComparer.Ordinal);
+    private readonly Dictionary<nint, long> _offerClickCooldown = [];
+    private readonly Dictionary<nint, OfferWindowState> _offerWindowStates = [];
     private readonly Lock _stateLock = new();
     private static readonly ConcurrentDictionary<int, (string Name, long TickMs)> ProcessNameCache = new();
 
@@ -40,6 +67,12 @@ public sealed class WindowScanner
 
     public string? LastScanDiagnostic { get; private set; }
 
+    /// <summary>
+    /// Minimum delay between consecutive automatic Decline/Skip All clicks on the same installer window,
+    /// preventing accidental double-clicks while a WebBrowser/MSHTML wizard transitions between offer pages.
+    /// </summary>
+    public int OfferClickCooldownMs { get; set; } = 700;
+
     public void ResetSessionState()
     {
         lock (_stateLock)
@@ -49,6 +82,8 @@ public sealed class WindowScanner
             _warnedUipiControls.Clear();
             _uncheckedOfferControls.Clear();
             _warnedRecheckedControls.Clear();
+            _offerClickCooldown.Clear();
+            _offerWindowStates.Clear();
         }
     }
 
@@ -172,6 +207,10 @@ public sealed class WindowScanner
             PruneKeySet(_warnedUipiControls, currentHwnds);
             PruneKeySet(_warnedRecheckedControls, currentHwnds);
             PruneKeyDict(_uncheckedOfferControls, currentHwnds);
+            foreach (var closedHwnd in _offerClickCooldown.Keys.Where(h => !currentHwnds.Contains(h)).ToList())
+                _offerClickCooldown.Remove(closedHwnd);
+            foreach (var closedHwnd in _offerWindowStates.Keys.Where(h => !currentHwnds.Contains(h)).ToList())
+                _offerWindowStates.Remove(closedHwnd);
         }
 
         return results;
@@ -216,28 +255,44 @@ public sealed class WindowScanner
         var uipiBlocked = ProcessPrivilegeHelper.IsUipiBlocked(window.ProcessId);
 
         // Tier 1: Native Win32 buttons/checkboxes/radios (BM_GETCHECK / BM_CLICK).
-        var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates) = ScanWin32Controls(window, dryRun, uipiBlocked, results);
+        var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates, win32Buttons, allChildren) =
+            ScanWin32Controls(window, dryRun, uipiBlocked, results);
 
         // Fast-path: when Tier 1 already handled native Win32 buttons and there are zero interactive/container/custom
         // child windows left (only native Win32 buttons and pure leaf Static/Edit/SysLink labels), skip UIA tree walk.
         HashSet<nint> handledByUia;
+        List<OfferButtonCandidate> uiaButtons;
+        AutomationElement? rootUia;
         if (handledWin32.Count > 0 &&
             unhandledWin32.Count == 0 &&
             customOwnerDrawnCheckBoxes.Count == 0)
         {
             handledByUia = [];
+            uiaButtons = [];
+            rootUia = null;
         }
         else
         {
             // Tier 2: Windows UI Automation (WPF, Electron, WebView2, WinForms owner-drawn, MSAA/UIA).
-            handledByUia = ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
+            (handledByUia, uiaButtons, rootUia) =
+                ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
         }
 
         // Tier 3: Custom owner-drawn non-UIA checkboxes (e.g. Delphi TACLCheckBox in AIMP, TAxCheckBox, TRzCheckBox).
         ScanCustomOwnerDrawnCheckBoxes(window, dryRun, uipiBlocked, handledWin32, handledByUia, customOwnerDrawnCheckBoxes, labelCandidates, results);
+
+        // Tier 4: Standalone optional-offer interstitial pages (e.g. uTorrent/DotSetup, OpenCandy, IronSource:
+        // McAfee WebAdvisor, Avast, CCleaner) with Skip All / Decline + Accept push buttons (and Back-navigation skip).
+        EvaluateOfferPageButtons(window, dryRun, uipiBlocked, win32Buttons, uiaButtons, labelCandidates, allChildren, rootUia, results);
     }
 
-    private (HashSet<nint> Handled, List<nint> Unhandled, List<nint> CustomCheckBoxes, List<AdjacentLabelCandidate> Labels) ScanWin32Controls(
+    private (
+        HashSet<nint> Handled,
+        List<nint> Unhandled,
+        List<nint> CustomCheckBoxes,
+        List<AdjacentLabelCandidate> Labels,
+        List<OfferButtonCandidate> Win32Buttons,
+        List<nint> AllChildren) ScanWin32Controls(
         WindowCandidate window,
         bool dryRun,
         bool uipiBlocked,
@@ -247,9 +302,10 @@ public sealed class WindowScanner
         var unhandledHwnds = new List<nint>();
         var customCheckBoxes = new List<nint>();
         var labelCandidates = new List<AdjacentLabelCandidate>();
+        var win32Buttons = new List<OfferButtonCandidate>();
         var children = EnumerateChildWindows(window.Handle);
         if (children.Count == 0)
-            return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates);
+            return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children);
 
         // Group sibling radio buttons by parent window handle.
         var byParent = new Dictionary<nint, List<(nint Hwnd, ControlKind Kind, string Text, bool Checked, bool Enabled, bool Visible, string ClassName)>>();
@@ -308,6 +364,8 @@ public sealed class WindowScanner
             var isChecked = false;
             if (kind is ControlKind.CheckBox or ControlKind.RadioButton)
                 isChecked = SendMessageInt(child, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            else if (kind == ControlKind.Button && visible && enabled && !string.IsNullOrWhiteSpace(text))
+                win32Buttons.Add(new OfferButtonCandidate(text, InstallerClassifier.NormalizeText(text), child, null, null));
 
             var parent = GetParent(child);
             if (!byParent.TryGetValue(parent, out var list))
@@ -447,10 +505,10 @@ public sealed class WindowScanner
             }
         }
 
-        return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates);
+        return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children);
     }
 
-    private HashSet<nint> ScanUiAutomationControls(
+    private (HashSet<nint> Handled, List<OfferButtonCandidate> UiaButtons, AutomationElement? Root) ScanUiAutomationControls(
         WindowCandidate window,
         bool dryRun,
         bool uipiBlocked,
@@ -460,35 +518,46 @@ public sealed class WindowScanner
         List<ScanEvent> results)
     {
         var handledByUia = new HashSet<nint>();
+        var uiaButtons = new List<OfferButtonCandidate>();
+        AutomationElement? root = null;
 
         try
         {
             LastScanDiagnostic = null;
             var candidateElements = new List<AutomationElement>();
+            var condition = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
 
             // Pass 1: UIA tree descendants (finds windowless WPF/Electron/WebView2 controls).
-            var root = AutomationElement.FromHandle(window.Handle);
+            root = AutomationElement.FromHandle(window.Handle);
             if (root is not null)
             {
-                var condition = new OrCondition(
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-
                 var elements = root.FindAll(TreeScope.Descendants, condition);
                 foreach (AutomationElement el in elements)
                     candidateElements.Add(el);
             }
 
             // Pass 2: Direct FromHandle on unhandled visible child HWNDs (works around UIA2
-            // skipping nested owner-drawn WinForms/Delphi child HWNDs in FindAll).
+            // skipping nested owner-drawn WinForms/Delphi child HWNDs and embedded MSHTML/WebView2 hosts in FindAll).
             foreach (var childHwnd in unhandledChildHwnds)
             {
                 try
                 {
                     var childEl = AutomationElement.FromHandle(childHwnd);
-                    if (childEl is not null)
-                        candidateElements.Add(childEl);
+                    if (childEl is null)
+                        continue;
+
+                    candidateElements.Add(childEl);
+
+                    var childCls = GetClassNameSafe(childHwnd);
+                    if (IsEmbeddedWebHostClass(childCls))
+                    {
+                        var webElements = childEl.FindAll(TreeScope.Descendants, condition);
+                        foreach (AutomationElement webEl in webElements)
+                            candidateElements.Add(webEl);
+                    }
                 }
                 catch { }
             }
@@ -638,6 +707,9 @@ public sealed class WindowScanner
                     }
                     else if (ct == ControlType.Button)
                     {
+                        var normalizedName = InstallerClassifier.NormalizeText(name);
+                        uiaButtons.Add(new OfferButtonCandidate(name, normalizedName, hwndInt, el, runtimeId));
+
                         var candidate = new ControlCandidate(
                             $"uia:btn:{runtimeId}",
                             ControlKind.Button,
@@ -654,7 +726,6 @@ public sealed class WindowScanner
                         if (decision.Action != ControlAction.Warn)
                             continue;
 
-                        var normalizedName = InstallerClassifier.NormalizeText(name);
                         var sessionKey = $"{window.Handle}:{window.ProcessId}:uia:{runtimeId}:{normalizedName}";
                         if (!MarkIfNew(sessionKey, dryRun))
                             continue;
@@ -776,7 +847,7 @@ public sealed class WindowScanner
             // UIA can throw COMException/ElementNotAvailableException if the installer closes mid-scan.
         }
 
-        return handledByUia;
+        return (handledByUia, uiaButtons, root);
     }
 
     private void ScanCustomOwnerDrawnCheckBoxes(
@@ -900,6 +971,520 @@ public sealed class WindowScanner
                 $"{decision.Reason} [{cls} visual]",
                 ControlKey: sessionKey));
         }
+    }
+
+    private void EvaluateOfferPageButtons(
+        WindowCandidate window,
+        bool dryRun,
+        bool uipiBlocked,
+        List<OfferButtonCandidate> win32Buttons,
+        List<OfferButtonCandidate> uiaButtons,
+        List<AdjacentLabelCandidate> labelCandidates,
+        List<nint> allChildren,
+        AutomationElement? rootUia,
+        List<ScanEvent> results)
+    {
+        if (win32Buttons.Count == 0 && uiaButtons.Count == 0)
+            return;
+
+        // Merge UIA + Win32 push buttons, preferring UIA when both represent the same HWND.
+        var combined = new List<OfferButtonCandidate>(uiaButtons.Count + win32Buttons.Count);
+        var seenHwnds = new HashSet<nint>();
+        foreach (var btn in uiaButtons)
+        {
+            if (string.IsNullOrWhiteSpace(btn.NormalizedText))
+                continue;
+            if (btn.Hwnd != 0)
+                seenHwnds.Add(btn.Hwnd);
+            combined.Add(btn);
+        }
+        foreach (var btn in win32Buttons)
+        {
+            if (string.IsNullOrWhiteSpace(btn.NormalizedText))
+                continue;
+            if (btn.Hwnd != 0 && !seenHwnds.Add(btn.Hwnd))
+                continue;
+            combined.Add(btn);
+        }
+
+        if (combined.Count == 0)
+            return;
+
+        // Fast-exit guard: zero UIA text-collection overhead unless BOTH an Accept-like button
+        // AND a Skip All / Decline-like button are simultaneously visible on this page.
+        var hasAccept = combined.Any(b => _classifier.IsOfferAcceptButtonText(b.NormalizedText));
+        var hasDeclineOrSkip = combined.Any(b =>
+            _classifier.IsOfferSkipAllButtonText(b.NormalizedText) ||
+            _classifier.IsOfferDeclineButtonText(b.NormalizedText));
+        if (combined.Count < 2 || !hasAccept || !hasDeclineOrSkip)
+        {
+            if (!dryRun)
+                RecordNonOfferPage(window, combined, labelCandidates, allChildren, rootUia, knownPageText: null);
+            return;
+        }
+
+        // Wait out brief transition cooldown before inspecting or clicking a subsequent offer page
+        // on the same installer window (e.g. while MSHTML WebBrowser navigates between offers).
+        if (!dryRun && IsOfferClickCoolingDown(window.Handle))
+            return;
+
+        var pageText = CollectOfferPageText(window.Handle, allChildren, rootUia);
+        var buttonTexts = combined.Select(b => b.NormalizedText).ToList();
+        var baseDecision = _classifier.ClassifyOfferPageButtons(window, buttonTexts, pageText, preferBackNavigation: false);
+        if (baseDecision is null)
+        {
+            // Protected page (e.g. main app's own EULA with Decline + Accept): record as a normal non-offer page.
+            if (!dryRun)
+                RecordNonOfferPage(window, combined, labelCandidates, allChildren, rootUia, knownPageText: pageText);
+            return;
+        }
+
+        // Determine whether the user navigated BACK from a post-offer wizard page onto an already-declined
+        // offer screen; if so and a Back button exists on this offer page, click Back to skip past the offer
+        // back to the previous window instead of bouncing the user forward again.
+        bool preferBack;
+        lock (_stateLock)
+        {
+            var st = GetOrCreateOfferStateLocked(window.Handle);
+            var cameFromPostOffer =
+                !string.IsNullOrEmpty(st.LastNonOfferPageHash) &&
+                st.PostOfferPageHashes.Contains(st.LastNonOfferPageHash);
+            var cameFromSkipAllPost =
+                !string.IsNullOrEmpty(st.SkipAllPostOfferHash) &&
+                string.Equals(st.LastNonOfferPageHash, st.SkipAllPostOfferHash, StringComparison.Ordinal);
+
+            preferBack =
+                st.IsSkippingBackward ||
+                (cameFromPostOffer && st.PreviouslyDeclinedFingerprints.Contains(baseDecision.OfferFingerprint)) ||
+                cameFromSkipAllPost;
+        }
+
+        var decision = preferBack
+            ? (_classifier.ClassifyOfferPageButtons(window, buttonTexts, pageText, preferBackNavigation: true) ?? baseDecision)
+            : baseDecision;
+
+        var targetBtn = combined.FirstOrDefault(b =>
+            string.Equals(b.NormalizedText, decision.TargetButtonText, StringComparison.OrdinalIgnoreCase));
+        if (targetBtn is null)
+            return;
+
+        var pageVisitKey = $"{decision.OfferFingerprint}:{decision.TargetButtonText}";
+        var sessionKey = $"{window.Handle}:{window.ProcessId}:offer:{pageVisitKey}";
+
+        if (uipiBlocked && !dryRun)
+        {
+            if (MarkUipiWarningIfNew(sessionKey))
+            {
+                results.Add(CreateUipiBlockedEvent(
+                    window,
+                    decision.OfferDisplayLabel,
+                    new ClassificationResult(
+                        ControlAction.DeclineOffer,
+                        RuleMatchSource.OptionalOfferDeclineButton,
+                        decision.Reason,
+                        decision.OfferFingerprint)));
+            }
+            return;
+        }
+
+        if (!dryRun)
+        {
+            lock (_stateLock)
+            {
+                var st = GetOrCreateOfferStateLocked(window.Handle);
+                // Prevent re-clicking the exact same offer page while it is still on screen,
+                // while still allowing re-skipping if the user leaves to another page and returns.
+                if (st.CurrentlyOnOfferPage &&
+                    string.Equals(st.ActiveOfferKey, pageVisitKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                if (st.TotalAutoOfferClicks >= MaxAutoOfferClicksPerWindow)
+                    return;
+            }
+        }
+
+        var applied = false;
+        if (!dryRun)
+        {
+            applied = TryClickOfferButton(targetBtn);
+            if (applied)
+            {
+                MarkOfferClickCooldown(window.Handle);
+                lock (_stateLock)
+                {
+                    var st = GetOrCreateOfferStateLocked(window.Handle);
+                    st.CurrentlyOnOfferPage = true;
+                    st.ActiveOfferKey = pageVisitKey;
+                    st.TotalAutoOfferClicks++;
+                    st.PreviouslyDeclinedFingerprints.Add(decision.OfferFingerprint);
+
+                    if (decision.IsBackNavigation)
+                    {
+                        st.IsSkippingBackward = true;
+                        st.AwaitingPostOfferPage = false;
+                        st.LastForwardWasSkipAll = false;
+                        st.SkipAllPostOfferHash = null;
+                    }
+                    else
+                    {
+                        st.IsSkippingBackward = false;
+                        st.AwaitingPostOfferPage = true;
+                        st.LastForwardWasSkipAll = decision.IsSkipAll;
+                        st.SkipAllPostOfferHash = null;
+                        if (!string.IsNullOrEmpty(st.LastNonOfferPageHash) &&
+                            !st.PostOfferPageHashes.Contains(st.LastNonOfferPageHash))
+                        {
+                            st.PreOfferPageHashes.Add(st.LastNonOfferPageHash);
+                        }
+                    }
+                }
+            }
+        }
+
+        results.Add(new ScanEvent(
+            DateTimeOffset.Now,
+            window.ProcessName,
+            window.ProcessId,
+            window.Title,
+            decision.OfferDisplayLabel,
+            ControlAction.DeclineOffer,
+            applied,
+            dryRun,
+            decision.Reason,
+            ControlKey: sessionKey,
+            WindowHandle: (long)window.Handle));
+    }
+
+    private void RecordNonOfferPage(
+        WindowCandidate window,
+        List<OfferButtonCandidate> buttons,
+        List<AdjacentLabelCandidate> labelCandidates,
+        List<nint> allChildren,
+        AutomationElement? rootUia,
+        string? knownPageText)
+    {
+        var pageHash = ComputeNonOfferPageHash(window, buttons, labelCandidates, allChildren, rootUia, knownPageText);
+
+        lock (_stateLock)
+        {
+            var st = GetOrCreateOfferStateLocked(window.Handle);
+            if (st.IsSkippingBackward)
+            {
+                // Landed back on a real non-offer page before the offer(s).
+                if (!st.PostOfferPageHashes.Contains(pageHash))
+                    st.PreOfferPageHashes.Add(pageHash);
+                st.LastForwardWasSkipAll = false;
+                st.SkipAllPostOfferHash = null;
+            }
+            else if (st.AwaitingPostOfferPage)
+            {
+                // Landed on the wizard page immediately following an offer decline / Skip All.
+                if (!st.PreOfferPageHashes.Contains(pageHash))
+                {
+                    st.PostOfferPageHashes.Add(pageHash);
+                    if (st.LastForwardWasSkipAll)
+                        st.SkipAllPostOfferHash = pageHash;
+                }
+                st.AwaitingPostOfferPage = false;
+                st.LastForwardWasSkipAll = false;
+            }
+            else if (!string.IsNullOrEmpty(st.LastNonOfferPageHash) &&
+                     st.PostOfferPageHashes.Contains(st.LastNonOfferPageHash) &&
+                     !st.PreOfferPageHashes.Contains(pageHash))
+            {
+                // Navigating further forward through post-offer wizard pages (e.g. Options -> Advanced).
+                st.PostOfferPageHashes.Add(pageHash);
+                if (!string.Equals(pageHash, st.SkipAllPostOfferHash, StringComparison.Ordinal))
+                    st.SkipAllPostOfferHash = null;
+            }
+
+            st.CurrentlyOnOfferPage = false;
+            st.ActiveOfferKey = null;
+            st.IsSkippingBackward = false;
+            st.LastNonOfferPageHash = pageHash;
+        }
+    }
+
+    private static string ComputeNonOfferPageHash(
+        WindowCandidate window,
+        List<OfferButtonCandidate> buttons,
+        List<AdjacentLabelCandidate> labelCandidates,
+        List<nint> allChildren,
+        AutomationElement? rootUia,
+        string? knownPageText)
+    {
+        var sb = new StringBuilder(256);
+        sb.Append(InstallerClassifier.NormalizeText(window.Title));
+        sb.Append("|B:");
+        foreach (var b in buttons.Select(x => x.NormalizedText).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.Append(b);
+            sb.Append(';');
+        }
+
+        if (labelCandidates.Count > 0)
+        {
+            sb.Append("|L:");
+            var labelCount = 0;
+            foreach (var lbl in labelCandidates)
+            {
+                var norm = InstallerClassifier.NormalizeText(lbl.Text);
+                if (norm.Length < 2)
+                    continue;
+                sb.Append(norm.Length <= 80 ? norm : norm[..80]);
+                sb.Append(';');
+                if (++labelCount >= 6)
+                    break;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(knownPageText))
+        {
+            sb.Append("|T:");
+            var norm = InstallerClassifier.NormalizeText(knownPageText);
+            sb.Append(norm.Length <= 256 ? norm : norm[..256]);
+        }
+        else
+        {
+            // Only fall back to UIA text when there are no Win32 labels AND an embedded web host exists.
+            var hasWebHost = false;
+            foreach (var child in allChildren)
+            {
+                if (IsWindowVisible(child) && IsEmbeddedWebHostClass(GetClassNameSafe(child)))
+                {
+                    hasWebHost = true;
+                    break;
+                }
+            }
+
+            if (hasWebHost)
+            {
+                var webText = CollectOfferPageText(window.Handle, allChildren, rootUia);
+                if (!string.IsNullOrWhiteSpace(webText))
+                {
+                    sb.Append("|T:");
+                    sb.Append(webText.Length <= 256 ? webText : webText[..256]);
+                }
+            }
+        }
+
+        unchecked
+        {
+            uint h = 2166136261;
+            for (var i = 0; i < sb.Length; i++)
+                h = (h ^ char.ToLowerInvariant(sb[i])) * 16777619;
+            return h.ToString("X8");
+        }
+    }
+
+    private OfferWindowState GetOrCreateOfferStateLocked(nint windowHwnd)
+    {
+        if (!_offerWindowStates.TryGetValue(windowHwnd, out var st))
+        {
+            st = new OfferWindowState();
+            _offerWindowStates[windowHwnd] = st;
+        }
+        return st;
+    }
+
+    private static string CollectOfferPageText(nint windowHwnd, List<nint> allChildren, AutomationElement? rootUia)
+    {
+        const int maxTotalChars = 8192;
+        var sb = new StringBuilder(1024);
+        var seenChunks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AppendChunk(string? raw)
+        {
+            if (sb.Length >= maxTotalChars || string.IsNullOrWhiteSpace(raw))
+                return;
+            var cleaned = InstallerClassifier.NormalizeText(raw);
+            if (cleaned.Length < 2 || !seenChunks.Add(cleaned))
+                return;
+            if (sb.Length > 0)
+                sb.Append(' ');
+            var remaining = maxTotalChars - sb.Length;
+            sb.Append(cleaned.Length <= remaining ? cleaned : cleaned[..remaining]);
+        }
+
+        // 1. Native Win32 visible text controls (Static, SysLink, RichEdit, Label, Edit) — no height cap.
+        var webHostHwnds = new List<nint>();
+        foreach (var child in allChildren)
+        {
+            if (!IsWindowVisible(child))
+                continue;
+
+            var cls = GetClassNameSafe(child);
+            if (IsEmbeddedWebHostClass(cls))
+            {
+                webHostHwnds.Add(child);
+                continue;
+            }
+
+            if (IsLabelClassName(cls) ||
+                string.Equals(cls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                cls.Contains(".EDIT.", StringComparison.OrdinalIgnoreCase))
+            {
+                AppendChunk(GetWindowTextSafe(child));
+                if (sb.Length >= maxTotalChars)
+                    break;
+            }
+        }
+
+        // 2. Direct UIA inspection of embedded browser hosts (e.g. Internet Explorer_Server in uTorrent/DotSetup
+        // WebBrowser, Chrome_RenderWidgetHostHWND in WebView2/Electron) using TextPattern.
+        foreach (var webHwnd in webHostHwnds)
+        {
+            if (sb.Length >= maxTotalChars)
+                break;
+            try
+            {
+                var webEl = AutomationElement.FromHandle(webHwnd);
+                if (webEl is not null)
+                    ExtractUiaElementText(webEl, AppendChunk, maxElements: 40);
+            }
+            catch { }
+        }
+
+        // 3. Window-level UIA Document / Text / Hyperlink / Edit elements (WPF, Electron, WebBrowser, WinForms).
+        if (sb.Length < maxTotalChars)
+        {
+            try
+            {
+                var root = rootUia ?? AutomationElement.FromHandle(windowHwnd);
+                if (root is not null)
+                    ExtractUiaElementText(root, AppendChunk, maxElements: 80);
+            }
+            catch { }
+        }
+
+        return sb.ToString();
+    }
+
+    private static void ExtractUiaElementText(AutomationElement container, Action<string?> appendChunk, int maxElements)
+    {
+        // First check if container itself exposes TextPattern (e.g. Internet Explorer_Server document root).
+        TryReadTextPattern(container, appendChunk);
+
+        var textCond = new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+
+        var elements = container.FindAll(TreeScope.Descendants, textCond);
+        var count = 0;
+        foreach (AutomationElement el in elements)
+        {
+            if (++count > maxElements)
+                break;
+            try
+            {
+                var ct = el.Current.ControlType;
+                if (ct == ControlType.Document)
+                {
+                    TryReadTextPattern(el, appendChunk);
+                    appendChunk(el.Current.Name);
+                    continue;
+                }
+
+                if (el.Current.IsOffscreen)
+                    continue;
+
+                if (ct == ControlType.Edit)
+                {
+                    if (!TryReadTextPattern(el, appendChunk) &&
+                        el.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) &&
+                        vpObj is ValuePattern vp)
+                    {
+                        appendChunk(vp.Current.Value);
+                    }
+                }
+
+                appendChunk(el.Current.Name);
+            }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private static bool TryReadTextPattern(AutomationElement el, Action<string?> appendChunk)
+    {
+        try
+        {
+            if (el.TryGetCurrentPattern(TextPattern.Pattern, out var tpObj) && tpObj is TextPattern tp)
+            {
+                var docText = tp.DocumentRange?.GetText(4096);
+                if (!string.IsNullOrWhiteSpace(docText))
+                {
+                    appendChunk(docText);
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private bool IsOfferClickCoolingDown(nint windowHwnd)
+    {
+        var cooldown = OfferClickCooldownMs;
+        if (cooldown <= 0)
+            return false;
+
+        lock (_stateLock)
+        {
+            return _offerClickCooldown.TryGetValue(windowHwnd, out var lastTick) &&
+                   (Environment.TickCount64 - lastTick) < cooldown;
+        }
+    }
+
+    private void MarkOfferClickCooldown(nint windowHwnd)
+    {
+        lock (_stateLock)
+            _offerClickCooldown[windowHwnd] = Environment.TickCount64;
+    }
+
+    private static bool TryClickOfferButton(OfferButtonCandidate button)
+    {
+        // 1. Prefer UIA InvokePattern (works cleanly for WinForms FlatStyle.Flat, WPF, MSHTML/WebView2 DOM,
+        // and native Win32 buttons without stealing focus or moving the mouse cursor).
+        if (button.UiaElement is not null)
+        {
+            try
+            {
+                if (button.UiaElement.TryGetCurrentPattern(InvokePattern.Pattern, out var patObj) &&
+                    patObj is InvokePattern invoke)
+                {
+                    invoke.Invoke();
+                    return true;
+                }
+            }
+            catch { }
+        }
+
+        if (button.Hwnd != 0 && IsWindowVisible(button.Hwnd) && IsWindowEnabled(button.Hwnd))
+        {
+            // 2. Try UIA InvokePattern via HWND (MSAA accDoDefaultAction works reliably even on inactive dialogs).
+            try
+            {
+                var el = AutomationElement.FromHandle(button.Hwnd);
+                if (el is not null &&
+                    el.TryGetCurrentPattern(InvokePattern.Pattern, out var patObj) &&
+                    patObj is InvokePattern invoke)
+                {
+                    invoke.Invoke();
+                    return true;
+                }
+            }
+            catch { }
+
+            // 3. Fallback to Win32 BM_CLICK with timeout guard.
+            if (SendMessageTimeoutW(button.Hwnd, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 300, out _) != 0)
+                return true;
+        }
+
+        return false;
     }
 
     private static ScanEvent CreateUipiBlockedEvent(WindowCandidate window, string controlText, ClassificationResult decision) =>
@@ -1189,6 +1774,10 @@ public sealed class WindowScanner
         cls.Contains(".STATIC.", StringComparison.OrdinalIgnoreCase) ||
         cls.Contains("RichEdit", StringComparison.OrdinalIgnoreCase) ||
         cls.Contains("Label", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsEmbeddedWebHostClass(string cls) =>
+        string.Equals(cls, "Internet Explorer_Server", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(cls, "Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase);
 
     private readonly record struct AdjacentLabelCandidate(nint Handle, RECT Rect, string Text);
 

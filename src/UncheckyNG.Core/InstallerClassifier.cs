@@ -20,6 +20,20 @@ public sealed class InstallerClassifier
     private readonly Regex[] _expressRadioRx;
     private readonly Regex[] _customRadioRx;
     private readonly Regex[] _suspiciousAcceptRx;
+    private readonly Regex[] _offerSkipAllBtnRx;
+    private readonly Regex[] _offerDeclineBtnRx;
+    private readonly Regex[] _offerAcceptBtnRx;
+    private readonly Regex[] _offerBackBtnRx;
+    private readonly Regex[] _offerPageContextRx;
+
+    public sealed record OfferButtonDecision(
+        string TargetButtonText,
+        bool IsSkipAll,
+        string OfferFingerprint,
+        string OfferDisplayLabel,
+        string Reason,
+        bool IsBackNavigation = false
+    );
 
     public RulesConfig Rules { get; }
 
@@ -45,6 +59,11 @@ public sealed class InstallerClassifier
         _expressRadioRx = CompileAll(rules.ExpressRadioPatterns);
         _customRadioRx = CompileAll(rules.CustomRadioPatterns);
         _suspiciousAcceptRx = CompileAll(rules.SuspiciousAcceptButtonPatterns);
+        _offerSkipAllBtnRx = CompileAll(rules.OfferSkipAllButtonPatterns ?? []);
+        _offerDeclineBtnRx = CompileAll(rules.OfferDeclineButtonPatterns ?? []);
+        _offerAcceptBtnRx = CompileAll(rules.OfferAcceptButtonPatterns ?? []);
+        _offerBackBtnRx = CompileAll(rules.OfferBackButtonPatterns ?? []);
+        _offerPageContextRx = CompileAll(rules.OfferPageContextPatterns ?? []);
     }
 
     public bool IsInstallerWindow(WindowCandidate window, IReadOnlyCollection<string>? userExcludedProcesses = null)
@@ -82,6 +101,165 @@ public sealed class InstallerClassifier
 
     public bool IsExpressRadioText(string text) =>
         MatchAny(_expressRadioRx, NormalizeText(text)) is not null;
+
+    public bool IsOfferSkipAllButtonText(string? text) =>
+        MatchAny(_offerSkipAllBtnRx, NormalizeText(text)) is not null;
+
+    public bool IsOfferDeclineButtonText(string? text) =>
+        MatchAny(_offerDeclineBtnRx, NormalizeText(text)) is not null;
+
+    public bool IsOfferAcceptButtonText(string? text) =>
+        MatchAny(_offerAcceptBtnRx, NormalizeText(text)) is not null;
+
+    public bool IsOfferBackButtonText(string? text) =>
+        MatchAny(_offerBackBtnRx, NormalizeText(text)) is not null;
+
+    /// <summary>
+    /// Detects standalone optional-offer interstitial screens (such as uTorrent/DotSetup,
+    /// OpenCandy, IronSource, InstallCore: McAfee WebAdvisor, Avast, CCleaner) and selects
+    /// "Skip All" (preferred) or "Decline" — or "Back" when skipping back past an already-declined
+    /// offer page to return to the previous wizard window — while strictly protecting the main app's EULA.
+    /// </summary>
+    public OfferButtonDecision? ClassifyOfferPageButtons(
+        WindowCandidate window,
+        IReadOnlyList<string> buttonTexts,
+        string? pageText,
+        bool preferBackNavigation = false)
+    {
+        if (buttonTexts.Count < 2)
+            return null;
+
+        var normalizedButtons = buttonTexts
+            .Select(NormalizeText)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (normalizedButtons.Count < 2)
+            return null;
+
+        // Require a paired Accept / Agree / Install button so we never touch unrelated dialogs.
+        if (!normalizedButtons.Any(IsOfferAcceptButtonText))
+            return null;
+
+        var normPage = NormalizeText(pageText);
+        var brandMatch = string.IsNullOrWhiteSpace(normPage) ? null : FindSecondaryBrand(window, normPage);
+        var contextMatch = string.IsNullOrWhiteSpace(normPage) ? null : MatchAny(_offerPageContextRx, normPage);
+        var backBtn = preferBackNavigation ? normalizedButtons.FirstOrDefault(IsOfferBackButtonText) : null;
+
+        // Priority 1: Unambiguous offer-only button ("Skip All", "Decline Offer", "No, thanks").
+        // A main app's EULA never has a "Skip All" / "Decline Offer" button alongside "Accept".
+        var skipAllBtn = normalizedButtons.FirstOrDefault(IsOfferSkipAllButtonText);
+        if (skipAllBtn is not null)
+        {
+            var fp = !string.IsNullOrWhiteSpace(brandMatch)
+                ? $"brand:{brandMatch.ToLowerInvariant()}"
+                : !string.IsNullOrWhiteSpace(contextMatch)
+                    ? $"ctx:{ComputeShortTextHash(normPage)}"
+                    : "skip-all";
+
+            if (backBtn is not null)
+            {
+                var backLabel = !string.IsNullOrWhiteSpace(brandMatch) ? $"{backBtn} ({brandMatch})" : backBtn;
+                var backReason = !string.IsNullOrWhiteSpace(brandMatch)
+                    ? $"Skipped optional offer page ({brandMatch}) while navigating back via '{backBtn}'"
+                    : $"Skipped optional offer page while navigating back via '{backBtn}'";
+                return new OfferButtonDecision(backBtn, IsSkipAll: false, fp, backLabel, backReason, IsBackNavigation: true);
+            }
+
+            var label = !string.IsNullOrWhiteSpace(brandMatch)
+                ? $"{skipAllBtn} ({brandMatch})"
+                : skipAllBtn;
+            var reason = !string.IsNullOrWhiteSpace(brandMatch)
+                ? $"Auto-clicked '{skipAllBtn}' on optional offer page ({brandMatch})"
+                : $"Auto-clicked unambiguous offer skip button '{skipAllBtn}'";
+            return new OfferButtonDecision(skipAllBtn, IsSkipAll: true, fp, label, reason);
+        }
+
+        // Priority 2: Generic "Decline" / "Skip" button — STRICTLY requires positive proof in page text
+        // (either a secondary third-party brand like McAfee/Avast/CCleaner OR explicit "OPTIONAL OFFER" /
+        // "Additional Offers" / third-party installation wording) so we NEVER decline the main app's own EULA!
+        var declineBtn = normalizedButtons.FirstOrDefault(IsOfferDeclineButtonText);
+        if (declineBtn is null || string.IsNullOrWhiteSpace(normPage))
+            return null;
+
+        if (brandMatch is null && contextMatch is null)
+            return null;
+
+        // Extra EULA guard #1: if an explicit "installation of \"Product\"" sentence is present,
+        // verify the quoted product name is NOT the installer's own title/process.
+        var quotedProduct = Regex.Match(
+            normPage,
+            @"installation\s+of\s+[""'«]([^""'»]{2,60})[""'»]",
+            RxOpts,
+            RegexTimeout);
+        if (quotedProduct.Success)
+        {
+            var prod = quotedProduct.Groups[1].Value.Trim();
+            var windowCtx = $"{NormalizeText(window.Title)} {NormalizeProcessName(window.ProcessName)}";
+            if (!string.IsNullOrWhiteSpace(prod) && ContainsWholeTerm(windowCtx, prod))
+                return null;
+        }
+
+        // Extra EULA guard #2: when only a brand keyword matched WITHOUT explicit offer-page context
+        // ("OPTIONAL OFFER", "Additional Offers", "When you click Accept, you agree to the installation of..."),
+        // ensure we aren't looking at a long main-app legal EULA that incidentally mentions an open-source
+        // component (e.g. "Chromium" in an Electron app's EULA / third-party licenses).
+        if (contextMatch is null && brandMatch is not null)
+        {
+            var hasOfferPhrase = MatchAny(_offerPhraseRx, normPage) is not null;
+            if (string.Equals(brandMatch, "chromium", StringComparison.OrdinalIgnoreCase) && !hasOfferPhrase)
+                return null;
+
+            if (LooksLikeMainAppLegalEula(normPage) && !hasOfferPhrase)
+                return null;
+        }
+
+        var declineFp = !string.IsNullOrWhiteSpace(brandMatch)
+            ? $"brand:{brandMatch.ToLowerInvariant()}"
+            : $"ctx:{ComputeShortTextHash(normPage)}";
+
+        if (backBtn is not null)
+        {
+            var backLabel = !string.IsNullOrWhiteSpace(brandMatch) ? $"{backBtn} ({brandMatch})" : backBtn;
+            var backReason = !string.IsNullOrWhiteSpace(brandMatch)
+                ? $"Skipped optional offer page ({brandMatch}) while navigating back via '{backBtn}'"
+                : $"Skipped optional offer page ({contextMatch}) while navigating back via '{backBtn}'";
+            return new OfferButtonDecision(backBtn, IsSkipAll: false, declineFp, backLabel, backReason, IsBackNavigation: true);
+        }
+
+        var declineLabel = !string.IsNullOrWhiteSpace(brandMatch)
+            ? $"{declineBtn} ({brandMatch})"
+            : declineBtn;
+        var declineReason = !string.IsNullOrWhiteSpace(brandMatch)
+            ? $"Auto-declined optional offer page ({brandMatch}) via '{declineBtn}'"
+            : $"Auto-declined optional offer page ({contextMatch}) via '{declineBtn}'";
+        return new OfferButtonDecision(declineBtn, IsSkipAll: false, declineFp, declineLabel, declineReason);
+    }
+
+    private static bool LooksLikeMainAppLegalEula(string normPage)
+    {
+        if (normPage.Length < 450)
+            return false;
+
+        return Regex.IsMatch(
+            normPage,
+            @"\b(grant\s+of\s+licen[cs]e|warranty\s+disclaimer|as\s+is\s+without\s+warranty|limitation\s+of\s+liability|indemnif(y|ication)|redistribution\s+and\s+use|third[\s-]party\s+(notices|licen[cs]es)|apache\s+licen[cs]e|mit\s+licen[cs]e|gnu\s+general\s+public)\b",
+            RxOpts,
+            RegexTimeout);
+    }
+
+    private static string ComputeShortTextHash(string text)
+    {
+        unchecked
+        {
+            uint h = 2166136261;
+            var len = Math.Min(text.Length, 512);
+            for (var i = 0; i < len; i++)
+                h = (h ^ char.ToLowerInvariant(text[i])) * 16777619;
+            return h.ToString("X8");
+        }
+    }
 
     public ClassificationResult ClassifyControl(WindowCandidate window, ControlCandidate control)
     {

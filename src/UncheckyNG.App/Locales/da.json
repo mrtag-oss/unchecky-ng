@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Fjernelse fuldført.\r\nAfinstallerede apps: {0}\r\nSlettede filer/mapper: {1}\r\nRyddet autostart/genveje: {2}\r\nPlanlagt ved genstart (låste): {3}",
   "BlocksRemoveDryRunFormat": "Testscanning fuldført (intet slettet).\r\nFundne apps: {0}\r\nFundne filer/mapper: {1}\r\nFundne autostart/genveje: {2}",
   "ActionRemoveApp": "Fjernet app",
-  "BalloonRemoved": "Fjernede blokeret software: "
+  "BalloonRemoved": "Fjernede blokeret software: ",
+  "ActionDeclineOffer": "Tilbud afvist",
+  "BalloonDeclinedOffer": "Valgfrit tilbud afvist: "
 }

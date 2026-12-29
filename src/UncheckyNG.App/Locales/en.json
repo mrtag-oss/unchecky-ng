@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Removal complete.\r\nUninstalled apps: {0}\r\nDeleted files/folders: {1}\r\nCleaned autostart/shortcuts: {2}\r\nScheduled on reboot (locked): {3}",
   "BlocksRemoveDryRunFormat": "Dry-run scan complete (nothing deleted).\r\nFound apps: {0}\r\nFound files/folders: {1}\r\nFound autostart/shortcuts: {2}",
   "ActionRemoveApp": "Removed app",
-  "BalloonRemoved": "Removed blocked software: "
+  "BalloonRemoved": "Removed blocked software: ",
+  "ActionDeclineOffer": "Declined offer",
+  "BalloonDeclinedOffer": "Declined optional offer: "
 }

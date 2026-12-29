@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Eltávolítás kész.\r\nEltávolított alkalmazások: {0}\r\nTörölt fájlok/mappák: {1}\r\nTisztított automatikus indítás/parancsikonok: {2}\r\nÚjraindításkor törlendő (zárolt): {3}",
   "BlocksRemoveDryRunFormat": "Próbavizsgálat kész (semmi sem lett törölve).\r\nTalált alkalmazások: {0}\r\nTalált fájlok/mappák: {1}\r\nTalált automatikus indítás/parancsikonok: {2}",
   "ActionRemoveApp": "Alkalmazás eltávolítva",
-  "BalloonRemoved": "Blokkolt szoftver eltávolítva: "
+  "BalloonRemoved": "Blokkolt szoftver eltávolítva: ",
+  "ActionDeclineOffer": "Ajánlat elutasítva",
+  "BalloonDeclinedOffer": "Választható ajánlat elutasítva: "
 }

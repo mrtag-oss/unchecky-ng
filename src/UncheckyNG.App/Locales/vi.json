@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Hoàn tất gỡ bỏ.\r\nỨng dụng đã gỡ: {0}\r\nTệp/thư mục đã xóa: {1}\r\nKhởi động cùng Windows/lối tắt đã dọn: {2}\r\nHẹn xóa khi khởi động lại (đang bị khóa): {3}",
   "BlocksRemoveDryRunFormat": "Quét thử hoàn tất (không xóa gì).\r\nỨng dụng tìm thấy: {0}\r\nTệp/thư mục tìm thấy: {1}\r\nKhởi động cùng Windows/lối tắt tìm thấy: {2}",
   "ActionRemoveApp": "Đã gỡ ứng dụng",
-  "BalloonRemoved": "Đã xóa phần mềm bị chặn: "
+  "BalloonRemoved": "Đã xóa phần mềm bị chặn: ",
+  "ActionDeclineOffer": "Đã từ chối ưu đãi",
+  "BalloonDeclinedOffer": "Đã từ chối ưu đãi tùy chọn: "
 }

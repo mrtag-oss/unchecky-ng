@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "削除が完了しました。\r\nアンインストールしたアプリ: {0}\r\n削除したファイル/フォルダー: {1}\r\n整理した自動起動/ショートカット: {2}\r\n再起動時に削除予定 (ロック中): {3}",
   "BlocksRemoveDryRunFormat": "テストスキャンが完了しました (削除は実行されませんでした)。\r\n検出したアプリ: {0}\r\n検出したファイル/フォルダー: {1}\r\n検出した自動起動/ショートカット: {2}",
   "ActionRemoveApp": "アプリ削除",
-  "BalloonRemoved": "ブロック対象ソフトを削除しました: "
+  "BalloonRemoved": "ブロック対象ソフトを削除しました: ",
+  "ActionDeclineOffer": "オファーを拒否",
+  "BalloonDeclinedOffer": "オプションのオファーを拒否しました: "
 }

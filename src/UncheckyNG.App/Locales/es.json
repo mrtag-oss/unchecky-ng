@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Eliminación completada.\r\nAplicaciones desinstaladas: {0}\r\nArchivos/carpetas eliminados: {1}\r\nInicio automático/accesos directos limpiados: {2}\r\nProgramados al reiniciar (bloqueados): {3}",
   "BlocksRemoveDryRunFormat": "Análisis de prueba completado (no se eliminó nada).\r\nAplicaciones encontradas: {0}\r\nArchivos/carpetas encontrados: {1}\r\nInicio automático/accesos directos encontrados: {2}",
   "ActionRemoveApp": "App eliminada",
-  "BalloonRemoved": "Software bloqueado eliminado: "
+  "BalloonRemoved": "Software bloqueado eliminado: ",
+  "ActionDeclineOffer": "Oferta rechazada",
+  "BalloonDeclinedOffer": "Oferta opcional rechazada: "
 }

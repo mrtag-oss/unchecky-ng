@@ -15,6 +15,7 @@ public enum ControlAction
     None,
     Uncheck,
     SelectCustomOption,
+    DeclineOffer,
     Warn,
     BlockProcess,
     RemoveBlockedApp,
@@ -28,6 +29,7 @@ public enum RuleMatchSource
     OfferPhrase,
     SecondaryBrand,
     CustomInstallRadio,
+    OptionalOfferDeclineButton,
     SuspiciousAcceptButton,
     BlockedApp
 }
@@ -192,6 +194,21 @@ public sealed class RulesConfig
 
     [JsonPropertyName("suspiciousAcceptButtonPatterns")]
     public List<string> SuspiciousAcceptButtonPatterns { get; set; } = [];
+
+    [JsonPropertyName("offerSkipAllButtonPatterns")]
+    public List<string> OfferSkipAllButtonPatterns { get; set; } = [];
+
+    [JsonPropertyName("offerDeclineButtonPatterns")]
+    public List<string> OfferDeclineButtonPatterns { get; set; } = [];
+
+    [JsonPropertyName("offerAcceptButtonPatterns")]
+    public List<string> OfferAcceptButtonPatterns { get; set; } = [];
+
+    [JsonPropertyName("offerBackButtonPatterns")]
+    public List<string> OfferBackButtonPatterns { get; set; } = [];
+
+    [JsonPropertyName("offerPageContextPatterns")]
+    public List<string> OfferPageContextPatterns { get; set; } = [];
 
     [JsonPropertyName("hostsBlockDomains")]
     public List<string> HostsBlockDomains { get; set; } = [];

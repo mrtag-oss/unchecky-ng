@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Uklanjanje dovršeno.\r\nDeinstalirane aplikacije: {0}\r\nIzbrisane datoteke/mape: {1}\r\nOčišćeni autostart/prečaci: {2}\r\nZakazano pri ponovnom pokretanju (zaključano): {3}",
   "BlocksRemoveDryRunFormat": "Probno skeniranje dovršeno (ništa nije izbrisano).\r\nPronađene aplikacije: {0}\r\nPronađene datoteke/mape: {1}\r\nPronađeni autostart/prečaci: {2}",
   "ActionRemoveApp": "Uklonjena aplikacija",
-  "BalloonRemoved": "Uklonjen blokirani softver: "
+  "BalloonRemoved": "Uklonjen blokirani softver: ",
+  "ActionDeclineOffer": "Ponuda odbijena",
+  "BalloonDeclinedOffer": "Odbijena neobavezna ponuda: "
 }

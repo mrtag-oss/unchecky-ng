@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "删除完成。\r\n已卸载应用：{0}\r\n已删除文件/文件夹：{1}\r\n已清理自启动/快捷方式：{2}\r\n计划重启后删除（被占用）：{3}",
   "BlocksRemoveDryRunFormat": "试运行扫描完成（未删除任何内容）。\r\n发现应用：{0}\r\n发现文件/文件夹：{1}\r\n发现自启动/快捷方式：{2}",
   "ActionRemoveApp": "已删除应用",
-  "BalloonRemoved": "已删除拦截软件："
+  "BalloonRemoved": "已删除拦截软件：",
+  "ActionDeclineOffer": "已拒绝附加推广",
+  "BalloonDeclinedOffer": "已拒绝可选推广: "
 }

@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Eliminare finalizată.\r\nAplicații dezinstalate: {0}\r\nFișiere/foldere șterse: {1}\r\nPornire automată/comenzi rapide curățate: {2}\r\nProgramate la repornire (blocate): {3}",
   "BlocksRemoveDryRunFormat": "Scanare de probă finalizată (nimic nu a fost șters).\r\nAplicații găsite: {0}\r\nFișiere/foldere găsite: {1}\r\nPornire automată/comenzi rapide găsite: {2}",
   "ActionRemoveApp": "Aplicație eliminată",
-  "BalloonRemoved": "Software blocat eliminat: "
+  "BalloonRemoved": "Software blocat eliminat: ",
+  "ActionDeclineOffer": "Ofertă refuzată",
+  "BalloonDeclinedOffer": "Ofertă opțională refuzată: "
 }

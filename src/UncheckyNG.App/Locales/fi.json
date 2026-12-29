@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Poisto valmis.\r\nPoistettuja sovelluksia: {0}\r\nPoistettuja tiedostoja/kansioita: {1}\r\nSiivottuja automaattikäynnistyksiä/pikakuvakkeita: {2}\r\nAjastettu uudelleenkäynnistykseen (lukittu): {3}",
   "BlocksRemoveDryRunFormat": "Kokeiluskannaus valmis (mitään ei poistettu).\r\nLöydettyjä sovelluksia: {0}\r\nLöydettyjä tiedostoja/kansioita: {1}\r\nLöydettyjä automaattikäynnistyksiä/pikakuvakkeita: {2}",
   "ActionRemoveApp": "Ohjelma poistettu",
-  "BalloonRemoved": "Estetty ohjelma poistettu: "
+  "BalloonRemoved": "Estetty ohjelma poistettu: ",
+  "ActionDeclineOffer": "Tarjous hylätty",
+  "BalloonDeclinedOffer": "Valinnainen tarjous hylätty: "
 }

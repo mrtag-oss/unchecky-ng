@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "刪除完成。\r\n已解除安裝應用程式：{0}\r\n已刪除檔案/資料夾：{1}\r\n已清理自動啟動/捷徑：{2}\r\n排程於重新開機時刪除（被鎖定）：{3}",
   "BlocksRemoveDryRunFormat": "試執行掃描完成（未刪除任何項目）。\r\n發現應用程式：{0}\r\n發現檔案/資料夾：{1}\r\n發現自動啟動/捷徑：{2}",
   "ActionRemoveApp": "已刪除應用程式",
-  "BalloonRemoved": "已刪除封鎖軟體："
+  "BalloonRemoved": "已刪除封鎖軟體：",
+  "ActionDeclineOffer": "已拒絕附加推廣",
+  "BalloonDeclinedOffer": "已拒絕選用推廣: "
 }

@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Eliminació completada.\r\nAplicacions desinstal·lades: {0}\r\nFitxers/carpetes eliminats: {1}\r\nInici automàtic/dreceres netejats: {2}\r\nProgramats al reinici (bloquejats): {3}",
   "BlocksRemoveDryRunFormat": "Anàlisi de prova completada (no s'ha eliminat res).\r\nAplicacions trobades: {0}\r\nFitxers/carpetes trobats: {1}\r\nInici automàtic/dreceres trobats: {2}",
   "ActionRemoveApp": "Aplicació eliminada",
-  "BalloonRemoved": "Programari bloquejat eliminat: "
+  "BalloonRemoved": "Programari bloquejat eliminat: ",
+  "ActionDeclineOffer": "Oferta rebutjada",
+  "BalloonDeclinedOffer": "Oferta opcional rebutjada: "
 }

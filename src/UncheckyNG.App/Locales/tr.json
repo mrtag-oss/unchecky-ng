@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Kaldırma tamamlandı.\r\nKaldırılan uygulamalar: {0}\r\nSilinen dosya/klasörler: {1}\r\nTemizlenen başlangıç/kısayollar: {2}\r\nYeniden başlatmada silinecek (kilitli): {3}",
   "BlocksRemoveDryRunFormat": "Deneme taraması tamamlandı (hiçbir şey silinmedi).\r\nBulunan uygulamalar: {0}\r\nBulunan dosya/klasörler: {1}\r\nBulunan başlangıç/kısayollar: {2}",
   "ActionRemoveApp": "Uygulama kaldırıldı",
-  "BalloonRemoved": "Engellenen yazılım kaldırıldı: "
+  "BalloonRemoved": "Engellenen yazılım kaldırıldı: ",
+  "ActionDeclineOffer": "Teklif reddedildi",
+  "BalloonDeclinedOffer": "İsteğe bağlı teklif reddedildi: "
 }

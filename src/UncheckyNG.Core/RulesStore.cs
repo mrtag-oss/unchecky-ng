@@ -97,6 +97,16 @@ public static class RulesStore
         MergeUnique(target.ExpressRadioPatterns, defaults.ExpressRadioPatterns, StringComparer.Ordinal);
         MergeUnique(target.CustomRadioPatterns, defaults.CustomRadioPatterns, StringComparer.Ordinal);
         MergeUnique(target.SuspiciousAcceptButtonPatterns, defaults.SuspiciousAcceptButtonPatterns, StringComparer.Ordinal);
+        target.OfferSkipAllButtonPatterns ??= [];
+        target.OfferDeclineButtonPatterns ??= [];
+        target.OfferAcceptButtonPatterns ??= [];
+        target.OfferBackButtonPatterns ??= [];
+        target.OfferPageContextPatterns ??= [];
+        MergeUnique(target.OfferSkipAllButtonPatterns, defaults.OfferSkipAllButtonPatterns, StringComparer.Ordinal);
+        MergeUnique(target.OfferDeclineButtonPatterns, defaults.OfferDeclineButtonPatterns, StringComparer.Ordinal);
+        MergeUnique(target.OfferAcceptButtonPatterns, defaults.OfferAcceptButtonPatterns, StringComparer.Ordinal);
+        MergeUnique(target.OfferBackButtonPatterns, defaults.OfferBackButtonPatterns, StringComparer.Ordinal);
+        MergeUnique(target.OfferPageContextPatterns, defaults.OfferPageContextPatterns, StringComparer.Ordinal);
         MergeUnique(target.HostsBlockDomains, defaults.HostsBlockDomains, StringComparer.OrdinalIgnoreCase);
 
         target.BlockedApps ??= [];

@@ -134,5 +134,7 @@
   "BlocksRemoveDoneFormat": "Suppression terminée.\r\nApplications désinstallées : {0}\r\nFichiers/dossiers supprimés : {1}\r\nDémarrages/raccourcis nettoyés : {2}\r\nPlanifiés au redémarrage (verrouillés) : {3}",
   "BlocksRemoveDryRunFormat": "Analyse à blanc terminée (rien n'a été supprimé).\r\nApplications trouvées : {0}\r\nFichiers/dossiers trouvés : {1}\r\nDémarrages/raccourcis trouvés : {2}",
   "ActionRemoveApp": "Application supprimée",
-  "BalloonRemoved": "Logiciel bloqué supprimé : "
+  "BalloonRemoved": "Logiciel bloqué supprimé : ",
+  "ActionDeclineOffer": "Offre refusée",
+  "BalloonDeclinedOffer": "Offre facultative refusée : "
 }

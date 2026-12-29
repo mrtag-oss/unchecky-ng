@@ -10,9 +10,10 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 
 - **Zero DLL Injection & Zero Global Hooks**:
   - Uses standard timeout-guarded **Win32 window messages** (`SendMessageTimeoutW`), **out-of-context WinEvents** (`SetWinEventHook` / `WINEVENT_OUTOFCONTEXT` for ~30–80 ms event-driven reaction), the official **Windows UI Automation API**, adjacent `Static`/`SysLink` label resolution (Zona, NSIS), and visual pixel inspection for custom owner-drawn checkboxes (including Delphi **`TACLCheckBox`** in the **AIMP** installer, `TAxCheckBox`, `TRzCheckBox`).
-- **Smart Offer Removal & Re-check Warnings**:
-  - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU) and switches `Express / Typical` radio options to `Custom`.
-  - **False-positive protection**: protects license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes.
+- **Smart Offer Removal, Standalone Offer Auto-Decline & Re-check Warnings**:
+  - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU/multilingual) and switches `Express / Typical` radio options to `Custom`.
+  - Automatically clicks **`Skip All`** (preferred) or **`Decline`** on standalone optional-offer interstitial pages (such as uTorrent/DotSetup, OpenCandy, IronSource, and InstallCore screens offering McAfee WebAdvisor, Avast, CCleaner, etc.), reading both Win32 controls and embedded `WebBrowser` (`Internet Explorer_Server`) / `WebView2` documents via UIA `TextPattern`, and also skips past those offer screens when navigating **Back** to a previous wizard window (clicking `Back` when present, or re-skipping if revisited).
+  - **False-positive protection**: strictly protects main-app license agreements (`EULA`, `Terms of Use`), desktop/Start Menu shortcuts, `PATH` options, opt-out phrasing (`No, thanks`, `Do not install...`), and self-brand checkboxes or EULAs.
   - **Re-check & Express/Typical revert warnings**: if a previously unchecked offer checkbox is checked again, or `Custom` setup is switched back to `Typical / Express`, UncheckyNG shows a single native Windows notification (click it to uncheck the offer / switch back to Custom, or dismiss it to keep your choice) instead of fighting the user in a loop.
 - **App Blocks & Automatic Removal (Wildcards + Renamed `.exe` Detection)**:
   - Blocks unwanted installers and applications directly inside UncheckyNG (built-in rules for **Yandex**, **MAX**, and **360 Total Security / 360 Secure Browser**, plus custom `.exe` / `.msi` rules).
@@ -63,7 +64,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNG.slnx -c Release
 
-# Run the full test suite (33 tests: unit + live Win32 / UIA / TACLCheckBox / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover / tray & shortcut activation / renamed .exe / 32-language locale)
+# Run the full test suite (35 tests: unit + live Win32 / UIA / TACLCheckBox / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

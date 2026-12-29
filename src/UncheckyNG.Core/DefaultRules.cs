@@ -2,7 +2,7 @@ namespace UncheckyNG.Core;
 
 public static class DefaultRules
 {
-    public const int CurrentSchemaVersion = 10;
+    public const int CurrentSchemaVersion = 12;
 
     public static RulesConfig Create() => new()
     {
@@ -256,6 +256,7 @@ public static class DefaultRules
             "yahoo toolbar",
             "google toolbar",
             "mcafee",
+            "webadvisor",
             "norton",
             "avast",
             "avg",
@@ -335,6 +336,56 @@ public static class DefaultRules
         [
             @"^\s*(&?accept\s+offer|&?yes[\s,]+install|&?install\s+offer)\s*$",
             @"^\s*(принять\s+предложение|да[\s,]+установить)\s*$"
+        ],
+
+        OfferSkipAllButtonPatterns =
+        [
+            @"^\s*(skip\s+all(\s+offers?)?|decline\s+all(\s+offers?)?|decline\s+offer|skip\s+offer|reject\s+offer|no[\s,]+thanks?|no[\s,]+thank\s+you)\s*$",
+            @"^\s*(пропустить\s+вс[её]|отклонить\s+вс[её]|отклонить\s+предложение|пропустить\s+предложение|нет[\s,]+спасибо)\s*$",
+            @"^\s*(пропустити\s+все|відхилити\s+все|відхилити\s+пропозицію|ні[\s,]+дякую)\s*$",
+            @"^\s*(alle\s+(überspringen|ablehnen)|angebot\s+ablehnen|nein[\s,]+danke)\s*$",
+            @"^\s*(tout\s+(ignorer|refuser)|refuser\s+l['’]offre|non[\s,]+merci)\s*$",
+            @"^\s*(omitir\s+todo|rechazar\s+todo|rechazar\s+oferta|no[\s,]+gracias)\s*$",
+            @"^\s*(pomiń\s+wszystko|odrzuć\s+wszystko|odrzuć\s+ofertę|nie[\s,]+dziękuję)\s*$",
+            @"^\s*(salta\s+tutto|rifiuta\s+tutto|no[\s,]+grazie|pular\s+tudo|recusar\s+tudo|não[\s,]+obrigad[oa])\s*$",
+            @"^\s*(全部跳过|全部略過|拒绝全部|すべてスキップ|모두\s*건너뛰기)\s*$"
+        ],
+
+        OfferDeclineButtonPatterns =
+        [
+            @"^\s*(decline|skip|reject|disagree|do\s+not\s+accept|don['’]t\s+accept|do\s+not\s+install|don['’]t\s+install)\s*$",
+            @"^\s*(отклонить|пропустить|отказаться|не\s+принимать|не\s+устанавливать)\s*$",
+            @"^\s*(відхилити|пропустити|не\s+приймати|откажи|пропусни)\s*$",
+            @"^\s*(ablehnen|überspringen|nicht\s+akzeptieren|refuser|ignorer|rechazar|omitir|rifiuta|salta|recusar|pular|odrzuć|pomiń|weigeren|overslaan|reddet|atla)\s*$",
+            @"^\s*(拒绝|拒絕|跳过|略過|辞退|スキップ|거부|건너뛰기)\s*$"
+        ],
+
+        OfferAcceptButtonPatterns =
+        [
+            @"^\s*(accept|agree|i\s+agree|i\s+accept|accept\s*(&|and)\s*install|install|yes|continue|next)\s*$",
+            @"^\s*(принять|согласен|согласиться|установить|да|далее|продолжить)\s*$",
+            @"^\s*(прийняти|погоджуюсь|встановити|далі|приемам)\s*$",
+            @"^\s*(akzeptieren|zustimmen|installieren|weiter|accepter|j['’]accepte|installer|suivant|aceptar|instalar|siguiente|accetta|aceitar|akceptuj|kabul\s+et)\s*$",
+            @"^\s*(接受|同意|同意する|동의)\s*$"
+        ],
+
+        OfferBackButtonPatterns =
+        [
+            @"^\s*[<«←‹\s]*(back|go\s+back|previous|prev)\s*$",
+            @"^\s*[<«←‹\s]*(назад|предыдущ\w*|попередн\w*|предишен)\s*$",
+            @"^\s*[<«←‹\s]*(zurück|zurueck|précédent|retour|atrás|anterior|voltar|indietro|vorige|terug|wstecz|poprzedni\w*|zpět|tilbage|tilbake|tillbaka|föregående|edellinen|takaisin|vissza|înapoi|natrag|tagasi|atgal|geri|kembali|quay\s+lại)\s*$",
+            @"^\s*[<«←‹\s]*(πίσω|προηγούμενο|הקודם|חזור|上一步|返回|戻る|이전|뒤로)\s*$"
+        ],
+
+        OfferPageContextPatterns =
+        [
+            @"\boptional\s+offers?\b",
+            @"\badditional\s+offers?\b",
+            @"\b(special|sponsored|partner|recommended|featured|promotional|bonus)\s+offers?\b",
+            @"\bwhen\s+you\s+click\s+[""'«]?accept[""'»]?,\s+you\s+agree\s+to\s+the\s+installation\s+of\b",
+            @"\bby\s+clicking\s+[""'«]?(accept|agree|install|next)[""'»]?,\s+you\s+agree\s+to\s+(install|the\s+installation\s+of)\b",
+            @"дополнительн\w*\s+предложени|специальн\w*\s+предложени|партн[её]рск\w*\s+предложени|рекламн\w*\s+предложени",
+            @"\boptionales?\s+angebot|\boffre\s+optionnelle|\boferta\s+opcional|\boferta\s+dodatkowa"
         ],
 
         // 37 adware/bundle CDN domains observed during analysis of unchecky_svc.exe (0.0.0.0 anomaly guard omitted)
