@@ -137,8 +137,11 @@ public static class SystemBlockCleaner
             {
                 foreach (var p in r.PathPatterns)
                 {
-                    if (!string.IsNullOrWhiteSpace(p) && Path.IsPathRooted(p))
-                        set.Add(p.Trim());
+                    if (string.IsNullOrWhiteSpace(p))
+                        continue;
+                    var trimmed = p.Trim();
+                    if (Path.IsPathFullyQualified(trimmed) && !trimmed.EndsWith('\\'))
+                        set.Add(trimmed);
                 }
             }
         }
@@ -290,10 +293,19 @@ public static class SystemBlockCleaner
         {
             using var store = new X509Store(storeName, location);
             store.Open(OpenFlags.ReadOnly);
-            foreach (var cert in store.Certificates)
+            var certs = store.Certificates;
+            try
             {
-                if (MatchesPublisherToken(cert.Subject))
-                    output.Add($"{label}: {cert.Subject} ({cert.Thumbprint})");
+                foreach (var cert in certs)
+                {
+                    if (MatchesPublisherToken(cert.Subject))
+                        output.Add($"{label}: {cert.Subject} ({cert.Thumbprint})");
+                }
+            }
+            finally
+            {
+                foreach (var cert in certs)
+                    cert.Dispose();
             }
         }
         catch { }
@@ -302,16 +314,25 @@ public static class SystemBlockCleaner
     private static void CleanCertificates(
         StoreName storeName, StoreLocation location, string label, ref int removed, ref int denied, List<string> details)
     {
+        var matches = new List<X509Certificate2>();
         try
         {
-            var matches = new List<X509Certificate2>();
             using (var readStore = new X509Store(storeName, location))
             {
                 readStore.Open(OpenFlags.ReadOnly);
-                foreach (var cert in readStore.Certificates)
+                var certs = readStore.Certificates;
+                try
                 {
-                    if (MatchesPublisherToken(cert.Subject))
-                        matches.Add(new X509Certificate2(cert));
+                    foreach (var cert in certs)
+                    {
+                        if (MatchesPublisherToken(cert.Subject))
+                            matches.Add(X509CertificateLoader.LoadCertificate(cert.RawData));
+                    }
+                }
+                finally
+                {
+                    foreach (var cert in certs)
+                        cert.Dispose();
                 }
             }
 
@@ -325,7 +346,6 @@ public static class SystemBlockCleaner
                 writeStore.Remove(cert);
                 removed++;
                 details.Add($"Removed {label} certificate: {cert.Subject} ({cert.Thumbprint})");
-                cert.Dispose();
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or System.Security.Cryptography.CryptographicException)
@@ -336,6 +356,11 @@ public static class SystemBlockCleaner
         catch (Exception ex)
         {
             details.Add($"Error cleaning {label} certs: {ex.Message}");
+        }
+        finally
+        {
+            foreach (var cert in matches)
+                cert.Dispose();
         }
     }
 

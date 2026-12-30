@@ -51,7 +51,11 @@ public static class ProcessPrivilegeHelper
                 return (true, 0);
 
             var err = Marshal.GetLastWin32Error();
-            return err == 5 ? (false, 5) : (true, 0);
+            // ERROR_INVALID_PARAMETER (87) means process already exited; also check exit code in case of race.
+            if (err == 87 || (GetExitCodeProcess(hProc, out var exitCode) && exitCode != STILL_ACTIVE))
+                return (true, 0);
+
+            return (false, err);
         }
         finally
         {
@@ -97,7 +101,7 @@ public static class ProcessPrivilegeHelper
             try
             {
                 GetTokenInformation(token, TokenIntegrityLevel, 0, 0, out var len);
-                if (len <= 0)
+                if (len <= 0 || len > 65536)
                     return -1;
 
                 var buf = Marshal.AllocHGlobal(len);
@@ -256,6 +260,7 @@ public static class ProcessPrivilegeHelper
 
     private const uint PROCESS_TERMINATE = 0x0001;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint STILL_ACTIVE = 259;
     private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
     private const uint TOKEN_QUERY = 0x0008;
     private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
@@ -297,6 +302,9 @@ public static class ProcessPrivilegeHelper
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateProcess(nint hProcess, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(nint hProcess, out uint lpExitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(nint hObject);

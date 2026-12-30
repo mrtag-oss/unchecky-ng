@@ -64,7 +64,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNG.slnx -c Release
 
-# Run the full test suite (35 tests: unit + live Win32 / UIA / TACLCheckBox / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover / tray & shortcut activation / renamed .exe / 32-language locale)
+# Run the full test suite (36 tests: unit + live Win32 / UIA / TACLCheckBox / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover & junction guard / ActivityLog rotation / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)

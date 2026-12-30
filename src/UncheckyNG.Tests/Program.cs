@@ -2115,6 +2115,121 @@ internal static class Program
             }
         });
 
+        Test("Resource safety & leak regressions: ActivityLog rotation, nested junction guard, rapid Dispose, chunked checksum limit, GDI disposal", () =>
+        {
+            var tmpRoot = Path.Combine(Path.GetTempPath(), $"UncheckyNGAudit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpRoot);
+            try
+            {
+                // 1. ActivityLog bounded disk rotation & streaming load (with corrupted line resilience)
+                var logPath = Path.Combine(tmpRoot, "activity.jsonl");
+                using (var sw = new StreamWriter(logPath, append: false))
+                {
+                    var pad = new string('Z', 420);
+                    for (var i = 0; i < 1400; i++)
+                    {
+                        var ev = new ScanEvent(DateTimeOffset.UtcNow, "setup", i, "Setup", $"Offer {i} {pad}", ControlAction.Uncheck, true, false, "test");
+                        sw.WriteLine(JsonSerializer.Serialize(ev));
+                    }
+                    sw.WriteLine("{not valid json");
+                }
+                var sizeBefore = new FileInfo(logPath).Length;
+                AssertTrue(sizeBefore > 512 * 1024, $"Seeded oversized log ({sizeBefore} bytes)");
+
+                var rotatedLog = new ActivityLog(logPath);
+                var loadedEvents = rotatedLog.GetEvents();
+                AssertTrue(loadedEvents.Count is >= 499 and <= 500, $"Loaded bounded tail despite corrupted line (count={loadedEvents.Count})");
+                AssertTrue(loadedEvents[0].ProcessId == 1399, $"Newest event preserved first (got PID={loadedEvents[0].ProcessId})");
+                var sizeAfter = new FileInfo(logPath).Length;
+                AssertTrue(sizeAfter < sizeBefore && sizeAfter <= 512 * 1024, $"Oversized log trimmed on disk ({sizeBefore} -> {sizeAfter} bytes)");
+
+                // 2. BlockedAppRemover MUST NOT traverse nested NTFS junctions inside a blocked app directory
+                var fakeLocal = Path.Combine(tmpRoot, "Local");
+                var blockedDir = Path.Combine(fakeLocal, "Yandex", "YandexBrowser");
+                var importantDir = Path.Combine(tmpRoot, "ImportantUserFiles");
+                var importantFile = Path.Combine(importantDir, "keep_me.txt");
+                Directory.CreateDirectory(blockedDir);
+                Directory.CreateDirectory(importantDir);
+                File.WriteAllText(Path.Combine(blockedDir, "browser.exe"), "fake");
+                File.WriteAllText(importantFile, "critical user data");
+
+                var junctionPath = Path.Combine(blockedDir, "LinkedUserData");
+                using (var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/S /C \"mklink /J \"{junctionPath}\" \"{importantDir}\"\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }))
+                {
+                    mk?.WaitForExit(5000);
+                }
+
+                var junctionCreated = Directory.Exists(junctionPath) &&
+                                      (File.GetAttributes(junctionPath) & FileAttributes.ReparsePoint) != 0;
+                if (!junctionCreated)
+                    Console.WriteLine("    [INFO] Nested NTFS junction creation denied by restricted token; verifying directory deletion + other audit checks.");
+
+                var env = new BlockedAppRemover.RemovalScanEnvironment
+                {
+                    InstallRoots = [fakeLocal],
+                    InstallerSearchDirs = [],
+                    ShortcutDirs = [],
+                    SkipRegistryUninstallAndRun = true,
+                    SkipProcessTermination = true
+                };
+                var report = BlockedAppRemover.RemoveAllEnabled(DefaultRules.Create().BlockedApps, dryRun: false, env: env);
+                AssertTrue(report.DeletedFilesAndDirsCount >= 1, "Removed blocked Yandex directory");
+                AssertFalse(Directory.Exists(Path.Combine(fakeLocal, "Yandex")), "Blocked Yandex directory removed");
+                AssertTrue(File.Exists(importantFile), "Target file behind nested NTFS junction remained completely untouched!");
+
+                // 3. Rapid WatchEngine + WinEventTrigger Start/Dispose stress without ObjectDisposedException
+                for (var i = 0; i < 6; i++)
+                {
+                    using var trig = new WinEventTrigger(_ => { });
+                    trig.Start();
+                }
+                for (var i = 0; i < 4; i++)
+                {
+                    using var eng = new WatchEngine(
+                        new WindowScanner(classifier),
+                        new ActivityLog(Path.Combine(tmpRoot, $"eng_{i}.jsonl")),
+                        () => new AppSettings { ProtectionEnabled = false, ScanIntervalMs = 500 },
+                        enableWinEventTrigger: true);
+                    eng.Start();
+                }
+
+                // 4. UpdateChecker enforces streaming MaxChecksumsFileBytes even without Content-Length header
+                var hugeChecksums = new string('A', 80 * 1024);
+                var dummyRelease = new UpdateReleaseInfo(
+                    "v9.9.9", new Version(9, 9, 9, 0), new Version(1, 0, 7, 0), true,
+                    UpdateChecker.ReleasesPageUrl,
+                    UpdateChecker.DefaultInstallerAssetName,
+                    "https://github.com/mrtag-oss/unchecky-ng/releases/download/v9.9.9/UncheckyNG_Setup.exe",
+                    1024,
+                    "https://github.com/mrtag-oss/unchecky-ng/releases/download/v9.9.9/SHA256SUMS.txt",
+                    "");
+                using (var chunkedClient = new HttpClient(new ChunkedNoLengthHttpHandler(hugeChecksums)))
+                {
+                    var dlRes = UpdateChecker.DownloadAndVerifyUpdateAsync(dummyRelease, destinationDir: Path.Combine(tmpRoot, "upd"), httpClient: chunkedClient)
+                        .GetAwaiter().GetResult();
+                    AssertFalse(dlRes.Success, "Oversized chunked SHA256SUMS.txt without Content-Length rejected");
+                }
+
+                // 5. OfferWarningForm and UpdateDialog dispose owned GDI resources cleanly
+                var sampleEv = new ScanEvent(DateTimeOffset.Now, "setup", 1, "Setup", "Toolbar", ControlAction.WarnRechecked, false, false, "test", ControlKey: "k");
+                for (var i = 0; i < 3; i++)
+                {
+                    using var warnDlg = new OfferWarningForm(sampleEv, UiStrings.English, () => true);
+                    using var updDlg = new UpdateDialog(dummyRelease, UiStrings.English, "en");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmpRoot, recursive: true); } catch { }
+            }
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
     }
@@ -2158,6 +2273,22 @@ internal static class Program
             };
             binResp.Content.Headers.ContentLength = installerBytes.Length;
             return Task.FromResult(binResp);
+        }
+    }
+
+    private sealed class ChunkedNoLengthHttpHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+            var stream = new MemoryStream(bytes);
+            var resp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(stream),
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, request.RequestUri)
+            };
+            // Explicitly leave ContentLength null to simulate chunked transfer encoding.
+            return Task.FromResult(resp);
         }
     }
 

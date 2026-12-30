@@ -531,16 +531,18 @@ public sealed class WindowScanner
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
 
             // Pass 1: UIA tree descendants (finds windowless WPF/Electron/WebView2 controls).
+            var pass1Count = 0;
             root = AutomationElement.FromHandle(window.Handle);
             if (root is not null)
             {
                 var elements = root.FindAll(TreeScope.Descendants, condition);
+                pass1Count = elements.Count;
                 foreach (AutomationElement el in elements)
                     candidateElements.Add(el);
             }
 
             // Pass 2: Direct FromHandle on unhandled visible child HWNDs (works around UIA2
-            // skipping nested owner-drawn WinForms/Delphi child HWNDs and embedded MSHTML/WebView2 hosts in FindAll).
+            // skipping nested owner-drawn WinForms/Delphi child HWNDs and ActiveX MSHTML hosts in FindAll).
             foreach (var childHwnd in unhandledChildHwnds)
             {
                 try
@@ -552,7 +554,10 @@ public sealed class WindowScanner
                     candidateElements.Add(childEl);
 
                     var childCls = GetClassNameSafe(childHwnd);
-                    if (IsEmbeddedWebHostClass(childCls))
+                    // Always descend into lightweight ActiveX MSHTML hosts; only descend into Chromium hosts
+                    // if Pass 1 yielded nothing (avoids walking huge Electron/WebView2 DOMs twice).
+                    if (string.Equals(childCls, "Internet Explorer_Server", StringComparison.OrdinalIgnoreCase) ||
+                        (pass1Count == 0 && IsEmbeddedWebHostClass(childCls)))
                     {
                         var webElements = childEl.FindAll(TreeScope.Descendants, condition);
                         foreach (AutomationElement webEl in webElements)
@@ -1165,7 +1170,16 @@ public sealed class WindowScanner
         AutomationElement? rootUia,
         string? knownPageText)
     {
-        var pageHash = ComputeNonOfferPageHash(window, buttons, labelCandidates, allChildren, rootUia, knownPageText);
+        bool needWebHostHash;
+        lock (_stateLock)
+        {
+            // Only pay for deep web-host text hashing on windows that have actually transitioned through an offer screen.
+            needWebHostHash =
+                _offerWindowStates.TryGetValue(window.Handle, out var existing) &&
+                (existing.AwaitingPostOfferPage || existing.IsSkippingBackward || existing.PreviouslyDeclinedFingerprints.Count > 0);
+        }
+
+        var pageHash = ComputeNonOfferPageHash(window, buttons, labelCandidates, allChildren, rootUia, knownPageText, needWebHostHash);
 
         lock (_stateLock)
         {
@@ -1213,7 +1227,8 @@ public sealed class WindowScanner
         List<AdjacentLabelCandidate> labelCandidates,
         List<nint> allChildren,
         AutomationElement? rootUia,
-        string? knownPageText)
+        string? knownPageText,
+        bool allowWebHostDeepScan)
     {
         var sb = new StringBuilder(256);
         sb.Append(InstallerClassifier.NormalizeText(window.Title));
@@ -1245,9 +1260,10 @@ public sealed class WindowScanner
             var norm = InstallerClassifier.NormalizeText(knownPageText);
             sb.Append(norm.Length <= 256 ? norm : norm[..256]);
         }
-        else
+        else if (allowWebHostDeepScan)
         {
-            // Only fall back to UIA text when there are no Win32 labels AND an embedded web host exists.
+            // Only fall back to UIA text when there are no Win32 labels, an embedded web host exists,
+            // and this window has already shown an optional-offer page.
             var hasWebHost = false;
             foreach (var child in allChildren)
             {

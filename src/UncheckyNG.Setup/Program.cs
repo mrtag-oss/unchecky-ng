@@ -61,9 +61,15 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         if (isUninstall)
-            Application.Run(new UninstallForm(customDir ?? SetupEngine.GetInstalledDirOrDefault()));
+        {
+            using var form = new UninstallForm(customDir ?? SetupEngine.GetInstalledDirOrDefault());
+            Application.Run(form);
+        }
         else
-            Application.Run(new SetupForm());
+        {
+            using var form = new SetupForm();
+            Application.Run(form);
+        }
         return 0;
     }
 

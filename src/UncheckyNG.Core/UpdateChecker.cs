@@ -408,7 +408,10 @@ public static class UpdateChecker
                 if (len.HasValue && len.Value > MaxChecksumsFileBytes)
                     return new UpdateDownloadResult(false, null, null, null, false, "SHA256SUMS.txt exceeds maximum allowed size.");
 
-                checksumsText = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var bounded = await ReadTextWithLimitAsync(resp.Content, MaxChecksumsFileBytes, ct).ConfigureAwait(false);
+                if (bounded is null)
+                    return new UpdateDownloadResult(false, null, null, null, false, "SHA256SUMS.txt exceeds maximum allowed size.");
+                checksumsText = bounded;
             }
 
             if (!TryParseExpectedSha256(checksumsText, release.InstallerFileName, out var expectedSha256))
@@ -494,13 +497,32 @@ public static class UpdateChecker
         }
     }
 
+    private static async Task<string?> ReadTextWithLimitAsync(HttpContent content, long maxBytes, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
     private static HttpClient CreateHttpClient()
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 5
+            MaxAutomaticRedirections = 5,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(20)
         };
         return new HttpClient(handler, disposeHandler: true)
         {

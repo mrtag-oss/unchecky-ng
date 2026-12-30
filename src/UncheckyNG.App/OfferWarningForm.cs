@@ -17,6 +17,7 @@ public sealed class OfferWarningForm : Form
     private Label _lblBody = null!;
     private Button _btnUncheck = null!;
     private Button _btnKeep = null!;
+    private readonly List<IDisposable> _ownedGdiResources = [];
     private bool _busy;
 
     public OfferWarningForm(ScanEvent scanEvent, UiStrings strings, Func<bool> onUncheckAgain, int stackIndex = 0, bool isRightToLeft = false)
@@ -31,11 +32,17 @@ public sealed class OfferWarningForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         ClientSize = new Size(510, 260);
-        Icon = TrayIconFactory.CreateShieldIcon(active: true, dryRun: true);
+        Icon = TrackGdi(TrayIconFactory.CreateShieldIcon(active: true, dryRun: true));
 
         BuildUi();
         ApplyLocalization(strings, isRightToLeft);
         PositionSafely(stackIndex);
+    }
+
+    private T TrackGdi<T>(T resource) where T : IDisposable
+    {
+        _ownedGdiResources.Add(resource);
+        return resource;
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -54,7 +61,7 @@ public sealed class OfferWarningForm : Form
         {
             Size = new Size(28, 28),
             Location = new Point(12, 9),
-            Image = CreateWarningBitmap(28),
+            Image = TrackGdi(CreateWarningBitmap(28)),
             SizeMode = PictureBoxSizeMode.CenterImage,
             BackColor = Color.Transparent
         };
@@ -64,7 +71,7 @@ public sealed class OfferWarningForm : Form
             Location = new Point(48, 12),
             AutoSize = true,
             MaximumSize = new Size(446, 36),
-            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
+            Font = TrackGdi(new Font(Font.FontFamily, 10f, FontStyle.Bold)),
             ForeColor = Color.White,
             BackColor = Color.Transparent
         };
@@ -81,7 +88,7 @@ public sealed class OfferWarningForm : Form
         _lblBody = new Label
         {
             Dock = DockStyle.Fill,
-            Font = new Font(Font.FontFamily, 9.5f),
+            Font = TrackGdi(new Font(Font.FontFamily, 9.5f)),
             ForeColor = Color.FromArgb(35, 42, 50)
         };
         bodyPanel.Controls.Add(_lblBody);
@@ -114,7 +121,7 @@ public sealed class OfferWarningForm : Form
             BackColor = Color.FromArgb(24, 150, 96),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Font = new Font(Font.FontFamily, 9f, FontStyle.Bold)
+            Font = TrackGdi(new Font(Font.FontFamily, 9f, FontStyle.Bold))
         };
         _btnUncheck.FlatAppearance.BorderSize = 0;
         _btnUncheck.Click += async (_, _) => await UncheckAgainAsync();
@@ -279,6 +286,19 @@ public sealed class OfferWarningForm : Form
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(nint hWnd);
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var res in _ownedGdiResources)
+            {
+                try { res.Dispose(); } catch { }
+            }
+            _ownedGdiResources.Clear();
+        }
+    }
 
     private static Bitmap CreateWarningBitmap(int size)
     {

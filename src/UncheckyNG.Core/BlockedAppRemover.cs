@@ -794,9 +794,13 @@ public static class BlockedAppRemover
 
                 if (normRule.IndexOfAny(['*', '?']) >= 0)
                 {
-                    var rx = "^" + Regex.Escape(normRule).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
-                    if (Regex.IsMatch(normFile, rx, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout))
-                        return true;
+                    try
+                    {
+                        var rx = "^" + Regex.Escape(normRule).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
+                        if (Regex.IsMatch(normFile, rx, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout))
+                            return true;
+                    }
+                    catch (RegexMatchTimeoutException) { }
                 }
                 else if (string.Equals(normFile, normRule, StringComparison.OrdinalIgnoreCase))
                 {
@@ -946,24 +950,42 @@ public static class BlockedAppRemover
             ? customShortcutDirs.Where(Directory.Exists).ToList()
             : GetDefaultShortcutDirs();
 
+        var safeEnumOpts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        var lnkPaths = new List<string>();
         foreach (var dir in dirs)
         {
-            IEnumerable<string> lnks;
             try
             {
-                lnks = Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories);
+                foreach (var lnk in Directory.EnumerateFiles(dir, "*.lnk", safeEnumOpts))
+                {
+                    if (IsSafeToDeleteFile(lnk))
+                        lnkPaths.Add(lnk);
+                }
             }
-            catch
-            {
-                continue;
-            }
+            catch { }
+        }
 
-            foreach (var lnk in lnks)
-            {
-                if (!IsSafeToDeleteFile(lnk))
-                    continue;
+        if (lnkPaths.Count == 0)
+            return 0;
 
-                var target = TryResolveShortcutTarget(lnk);
+        object? shellObj = null;
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+                return 0;
+            shellObj = Activator.CreateInstance(shellType);
+            if (shellObj is null)
+                return 0;
+
+            foreach (var lnk in lnkPaths)
+            {
+                var target = TryResolveShortcutTarget(shellObj, lnk);
                 if (string.IsNullOrWhiteSpace(target))
                     continue;
 
@@ -986,6 +1008,14 @@ public static class BlockedAppRemover
                 }
             }
         }
+        catch { }
+        finally
+        {
+            if (shellObj is not null)
+            {
+                try { Marshal.FinalReleaseComObject(shellObj); } catch { }
+            }
+        }
 
         return count;
     }
@@ -1005,29 +1035,26 @@ public static class BlockedAppRemover
         return false;
     }
 
-    private static string? TryResolveShortcutTarget(string lnkPath)
+    private static string? TryResolveShortcutTarget(object shellObj, string lnkPath)
     {
+        object? shortcutObj = null;
         try
         {
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType is null)
-                return null;
-            dynamic? shell = Activator.CreateInstance(shellType);
-            if (shell is null)
-                return null;
-            try
-            {
-                dynamic shortcut = shell.CreateShortcut(lnkPath);
-                return shortcut.TargetPath as string;
-            }
-            finally
-            {
-                Marshal.FinalReleaseComObject(shell);
-            }
+            dynamic shell = shellObj;
+            dynamic shortcut = shell.CreateShortcut(lnkPath);
+            shortcutObj = shortcut;
+            return shortcut.TargetPath as string;
         }
         catch
         {
             return null;
+        }
+        finally
+        {
+            if (shortcutObj is not null)
+            {
+                try { Marshal.FinalReleaseComObject(shortcutObj); } catch { }
+            }
         }
     }
 
@@ -1079,59 +1106,69 @@ public static class BlockedAppRemover
     private static (bool Deleted, int RebootScheduledFiles) TryDeleteDirectoryPermanently(string dirPath)
     {
         var rebootCount = 0;
+        var deleted = DeleteDirectoryTreeSafe(dirPath, ref rebootCount, depth: 0);
+        return (deleted, rebootCount);
+    }
+
+    private static bool DeleteDirectoryTreeSafe(string dirPath, ref int rebootCount, int depth)
+    {
+        if (depth > 64)
+            return false;
 
         try
         {
             var attrs = File.GetAttributes(dirPath);
+            // Never traverse inside symlinks / NTFS junctions (either at root or nested): unlink only the reparse point itself.
             if ((attrs & FileAttributes.ReparsePoint) != 0)
             {
-                Directory.Delete(dirPath, recursive: false);
-                return (true, 0);
+                try
+                {
+                    Directory.Delete(dirPath, recursive: false);
+                    return true;
+                }
+                catch
+                {
+                    if (MoveFileExW(dirPath, null, MOVEFILE_DELAY_UNTIL_REBOOT))
+                        rebootCount++;
+                    return false;
+                }
             }
         }
-        catch { }
+        catch
+        {
+            return !Directory.Exists(dirPath);
+        }
 
-        // Clear attributes & delete files bottom-up so one locked file doesn't stop deletion of the rest.
         try
         {
-            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.TopDirectoryOnly))
             {
                 var (deleted, scheduled) = TryDeleteFilePermanently(file);
                 if (!deleted && scheduled)
                     rebootCount++;
             }
 
-            foreach (var sub in Directory.EnumerateDirectories(dirPath, "*", SearchOption.AllDirectories)
-                         .OrderByDescending(d => d.Length))
+            foreach (var sub in Directory.EnumerateDirectories(dirPath, "*", SearchOption.TopDirectoryOnly))
             {
-                try
-                {
-                    File.SetAttributes(sub, FileAttributes.Normal);
-                    Directory.Delete(sub, recursive: false);
-                }
-                catch
-                {
-                    if (MoveFileExW(sub, null, MOVEFILE_DELAY_UNTIL_REBOOT))
-                        rebootCount++;
-                }
+                DeleteDirectoryTreeSafe(sub, ref rebootCount, depth + 1);
             }
 
             try
             {
                 File.SetAttributes(dirPath, FileAttributes.Normal);
                 Directory.Delete(dirPath, recursive: false);
-                return (true, rebootCount);
+                return true;
             }
             catch
             {
                 if (MoveFileExW(dirPath, null, MOVEFILE_DELAY_UNTIL_REBOOT))
-                    return (false, Math.Max(1, rebootCount));
-                return (false, rebootCount);
+                    rebootCount = Math.Max(1, rebootCount);
+                return false;
             }
         }
         catch
         {
-            return (false, rebootCount);
+            return false;
         }
     }
 
@@ -1433,10 +1470,16 @@ public static class BlockedAppRemover
             return 0;
 
         var matchedTaskNames = new List<string>();
+        var safeEnumOpts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
         IEnumerable<string> taskFiles;
         try
         {
-            taskFiles = Directory.EnumerateFiles(tasksDir, "*", SearchOption.AllDirectories);
+            taskFiles = Directory.EnumerateFiles(tasksDir, "*", safeEnumOpts);
         }
         catch
         {
@@ -1484,12 +1527,18 @@ public static class BlockedAppRemover
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 });
-                proc?.WaitForExit(5000);
-                if (proc is not null && proc.ExitCode == 0)
+                if (proc is not null)
                 {
-                    count++;
-                    details.Add($"Deleted scheduled task: {taskName}");
-                    events.Add(MakeEvent(rule, $"Task: {taskName}", dryRun: false, applied: true, $"Deleted blocked scheduled task '{taskName}'"));
+                    if (!proc.WaitForExit(5000))
+                    {
+                        try { proc.Kill(); } catch { }
+                    }
+                    else if (proc.ExitCode == 0)
+                    {
+                        count++;
+                        details.Add($"Deleted scheduled task: {taskName}");
+                        events.Add(MakeEvent(rule, $"Task: {taskName}", dryRun: false, applied: true, $"Deleted blocked scheduled task '{taskName}'"));
+                    }
                 }
             }
             catch { }

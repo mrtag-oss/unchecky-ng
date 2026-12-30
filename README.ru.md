@@ -64,7 +64,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 # Сборка решения
 dotnet build UncheckyNG.slnx -c Release
 
-# Запуск всех тестов (35 тестов: unit + live Win32 / UIA / TACLCheckBox / автопропуск офферов вперёд и назад / WinEventTrigger / UAC-переключатель / UpdateChecker SHA-256 / BlockedAppRemover / открытие из трея и ярлыка / renamed .exe / 32 языка)
+# Запуск всех тестов (36 тестов: unit + live Win32 / UIA / TACLCheckBox / автопропуск офферов вперёд и назад / WinEventTrigger / UAC-переключатель / UpdateChecker SHA-256 / BlockedAppRemover и защита junction / ротация ActivityLog / открытие из трея и ярлыка / renamed .exe / 32 языка)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Сборка нативного установщика Inno Setup 6 (требуется Inno Setup 6: winget install JRSoftware.InnoSetup)

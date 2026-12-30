@@ -27,6 +27,7 @@ public sealed class SetupForm : Form
     private Label _lblStatus = null!;
     private Button _btnInstall = null!;
     private Button _btnCancel = null!;
+    private readonly List<IDisposable> _ownedGdiResources = [];
 
     private bool _installing;
     private bool _installed;
@@ -51,10 +52,16 @@ public sealed class SetupForm : Form
         MaximizeBox = false;
         MinimizeBox = true;
         ClientSize = new Size(620, _systemBlocksCount > 0 ? 508 : 474);
-        Icon = CreateShieldIcon();
+        Icon = TrackGdi(CreateShieldIcon());
 
         BuildUi(existingDir ?? SetupEngine.GetDefaultInstallDir());
         ApplyLanguage();
+    }
+
+    private T TrackGdi<T>(T resource) where T : IDisposable
+    {
+        _ownedGdiResources.Add(resource);
+        return resource;
     }
 
     private void BuildUi(string initialDir)
@@ -71,7 +78,7 @@ public sealed class SetupForm : Form
         {
             Size = new Size(44, 44),
             Location = new Point(16, 16),
-            Image = CreateShieldBitmap(44),
+            Image = TrackGdi(CreateShieldBitmap(44)),
             SizeMode = PictureBoxSizeMode.CenterImage,
             BackColor = Color.Transparent
         };
@@ -80,7 +87,7 @@ public sealed class SetupForm : Form
         {
             Location = new Point(72, 14),
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 13f, FontStyle.Bold),
+            Font = TrackGdi(new Font(Font.FontFamily, 13f, FontStyle.Bold)),
             ForeColor = Color.White,
             BackColor = Color.Transparent
         };
@@ -89,7 +96,7 @@ public sealed class SetupForm : Form
         {
             Location = new Point(72, 40),
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 9f),
+            Font = TrackGdi(new Font(Font.FontFamily, 9f)),
             ForeColor = Color.FromArgb(225, 248, 236),
             BackColor = Color.Transparent
         };
@@ -123,12 +130,12 @@ public sealed class SetupForm : Form
         {
             Location = new Point(18, y),
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 8.8f),
+            Font = TrackGdi(new Font(Font.FontFamily, 8.8f)),
             ForeColor = _runtimeStatus.IsInstalled ? Color.FromArgb(20, 128, 82) : Color.FromArgb(186, 114, 18)
         };
         y += 24;
 
-        _lblPath = new Label { Location = new Point(18, y), AutoSize = true, Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold) };
+        _lblPath = new Label { Location = new Point(18, y), AutoSize = true, Font = TrackGdi(new Font(Font.FontFamily, 9.5f, FontStyle.Bold)) };
         y += 24;
 
         _txtPath = new TextBox
@@ -214,7 +221,7 @@ public sealed class SetupForm : Form
             BackColor = Color.FromArgb(24, 150, 96),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold)
+            Font = TrackGdi(new Font(Font.FontFamily, 9.5f, FontStyle.Bold))
         };
         _btnInstall.FlatAppearance.BorderSize = 0;
         _btnInstall.Click += async (_, _) => await RunInstallAsync();
@@ -340,6 +347,8 @@ public sealed class SetupForm : Form
 
         var reporter = new Progress<(int Percent, string Message)>(p =>
         {
+            if (IsDisposed)
+                return;
             _progress.Value = Math.Clamp(p.Percent, 0, 100);
             _lblStatus.Text = p.Message;
         });
@@ -347,6 +356,8 @@ public sealed class SetupForm : Form
         try
         {
             var result = await Task.Run(() => SetupEngine.Install(options, reporter));
+            if (IsDisposed)
+                return;
             _installed = true;
             _installedExePath = result.InstalledExePath;
             _installedDir = result.InstallDir;
@@ -360,10 +371,13 @@ public sealed class SetupForm : Form
         }
         catch (Exception ex)
         {
-            _lblStatus.Text = ex.Message;
-            _lblStatus.ForeColor = Color.Firebrick;
-            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            SetInputsEnabled(true);
+            if (!IsDisposed)
+            {
+                _lblStatus.Text = ex.Message;
+                _lblStatus.ForeColor = Color.Firebrick;
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                SetInputsEnabled(true);
+            }
         }
         finally
         {
@@ -425,11 +439,25 @@ public sealed class SetupForm : Form
         var hIcon = bmp.GetHicon();
         try
         {
-            return (Icon)Icon.FromHandle(hIcon).Clone();
+            using var tmp = Icon.FromHandle(hIcon);
+            return (Icon)tmp.Clone();
         }
         finally
         {
             DestroyIcon(hIcon);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var res in _ownedGdiResources)
+            {
+                try { res.Dispose(); } catch { }
+            }
+            _ownedGdiResources.Clear();
         }
     }
 

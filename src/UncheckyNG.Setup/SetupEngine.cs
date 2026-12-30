@@ -40,7 +40,7 @@ public sealed record UninstallResult(string InstallDir, IReadOnlyList<string> Wa
 
 public static class SetupEngine
 {
-    public const string AppVersion = "1.0.7";
+    public const string AppVersion = "1.0.8";
     public const string ProductName = "UncheckyNG";
     public const string PayloadResourceName = "UncheckyNG.Payload.zip";
     private const string UninstallRegistrySubKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\UncheckyNG";
@@ -324,7 +324,7 @@ public static class SetupEngine
         if (!File.Exists(exePath))
             return;
 
-        Process.Start(new ProcessStartInfo(exePath)
+        using var _ = Process.Start(new ProcessStartInfo(exePath)
         {
             UseShellExecute = true,
             WorkingDirectory = Path.GetDirectoryName(exePath) ?? string.Empty
@@ -394,9 +394,11 @@ public static class SetupEngine
 
             foreach (var proc in procs)
             {
+                var pid = -1;
                 try
                 {
-                    if (proc.Id == selfPid)
+                    pid = proc.Id;
+                    if (pid == selfPid)
                         continue;
 
                     try
@@ -412,7 +414,7 @@ public static class SetupEngine
                 }
                 catch (Exception ex)
                 {
-                    warnings.Add($"Could not stop running process {procName} (PID {proc.Id}): {ex.Message}");
+                    warnings.Add($"Could not stop running process {procName} (PID {pid}): {ex.Message}");
                 }
                 finally
                 {
@@ -482,9 +484,11 @@ public static class SetupEngine
         var shellType = Type.GetTypeFromProgID("WScript.Shell")
                         ?? throw new InvalidOperationException("WScript.Shell COM object is unavailable.");
         dynamic shell = Activator.CreateInstance(shellType)!;
+        object? shortcutObj = null;
         try
         {
             dynamic shortcut = shell.CreateShortcut(shortcutPath);
+            shortcutObj = shortcut;
             shortcut.TargetPath = targetPath;
             shortcut.Arguments = arguments;
             shortcut.WorkingDirectory = workingDir;
@@ -494,6 +498,10 @@ public static class SetupEngine
         }
         finally
         {
+            if (shortcutObj is not null)
+            {
+                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcutObj); } catch { }
+            }
             System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
         }
     }
@@ -534,7 +542,13 @@ public static class SetupEngine
         try
         {
             long totalBytes = 0;
-            foreach (var f in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
+            var enumOpts = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+            foreach (var f in Directory.EnumerateFiles(installDir, "*", enumOpts))
             {
                 try { totalBytes += new FileInfo(f).Length; } catch { }
             }
@@ -565,7 +579,13 @@ public static class SetupEngine
             return;
 
         var selfPath = Environment.ProcessPath is { Length: > 0 } p ? Path.GetFullPath(p) : string.Empty;
-        foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
+        var enumOpts = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        foreach (var file in Directory.EnumerateFiles(installDir, "*", enumOpts))
         {
             var full = Path.GetFullPath(file);
             if (!string.IsNullOrEmpty(selfPath) && string.Equals(full, selfPath, StringComparison.OrdinalIgnoreCase))
@@ -591,7 +611,7 @@ public static class SetupEngine
         {
             var escaped = installDir.Replace("\"", "\"\"");
             var args = $"/C timeout /t 2 /nobreak > NUL & rd /s /q \"{escaped}\"";
-            Process.Start(new ProcessStartInfo("cmd.exe", args)
+            using var _ = Process.Start(new ProcessStartInfo("cmd.exe", args)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

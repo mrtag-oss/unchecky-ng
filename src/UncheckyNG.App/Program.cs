@@ -63,9 +63,7 @@ public static class Program
             try { mutex?.ReleaseMutex(); } catch { }
             mutex?.Dispose();
 
-            if (TryRelaunchElevated(args))
-                return 0;
-
+            TryRelaunchElevated(args);
             return 0;
         }
 
@@ -122,7 +120,7 @@ public static class Program
             }
             forwarded.Add("--elevated-restart");
 
-            Process.Start(new ProcessStartInfo(exePath, string.Join(" ", forwarded))
+            using var _ = Process.Start(new ProcessStartInfo(exePath, string.Join(" ", forwarded))
             {
                 UseShellExecute = true,
                 Verb = "runas"

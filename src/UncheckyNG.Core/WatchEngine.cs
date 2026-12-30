@@ -180,7 +180,7 @@ public sealed class WatchEngine : IDisposable
                 if ((now - lastFullWindowScan).TotalMilliseconds >= windowIntervalMs)
                 {
                     lastFullWindowScan = now;
-                    PruneNonInstallerCooldown();
+                    PruneCooldowns();
                     try
                     {
                         var events = _scanner.ScanOnce(settings.DryRun, settings.UserExcludedProcesses);
@@ -223,6 +223,10 @@ public sealed class WatchEngine : IDisposable
             {
                 break;
             }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
         }
     }
 
@@ -251,14 +255,26 @@ public sealed class WatchEngine : IDisposable
         }
     }
 
-    private void PruneNonInstallerCooldown()
+    private void PruneCooldowns()
     {
-        if (_nonInstallerCooldown.Count == 0)
-            return;
         var nowTick = Environment.TickCount64;
-        var expired = _nonInstallerCooldown.Where(kv => kv.Value <= nowTick).Select(kv => kv.Key).ToList();
-        foreach (var k in expired)
-            _nonInstallerCooldown.Remove(k);
+
+        if (_nonInstallerCooldown.Count > 0)
+        {
+            var expired = _nonInstallerCooldown.Where(kv => kv.Value <= nowTick).Select(kv => kv.Key).ToList();
+            foreach (var k in expired)
+                _nonInstallerCooldown.Remove(k);
+        }
+
+        lock (_pendingLock)
+        {
+            if (_removalCooldown.Count > 0)
+            {
+                var expiredRemovals = _removalCooldown.Where(kv => kv.Value <= nowTick).Select(kv => kv.Key).ToList();
+                foreach (var k in expiredRemovals)
+                    _removalCooldown.Remove(k);
+            }
+        }
     }
 
     private void EmitEvents(IReadOnlyList<ScanEvent> events)
@@ -329,10 +345,12 @@ public sealed class WatchEngine : IDisposable
     public void Dispose()
     {
         CancellationTokenSource? cts;
+        Task? loopTask;
         WinEventTrigger? winEvents;
         lock (_lifecycleLock)
         {
             cts = _cts;
+            loopTask = _loopTask;
             winEvents = _winEvents;
             _cts = null;
             _loopTask = null;
@@ -340,6 +358,10 @@ public sealed class WatchEngine : IDisposable
         }
         try { winEvents?.Dispose(); } catch { }
         try { cts?.Cancel(); } catch { }
+        if (loopTask is not null)
+        {
+            try { loopTask.Wait(TimeSpan.FromMilliseconds(500)); } catch { }
+        }
         try { cts?.Dispose(); } catch { }
         try { _wakeSignal.Dispose(); } catch { }
     }

@@ -37,8 +37,8 @@ public sealed class WinEventTrigger : IDisposable
     private readonly WinEventProc _callback; // pinned for native lifetime
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
-    private uint _nativeThreadId;
-    private volatile bool _disposed;
+    private volatile uint _nativeThreadId;
+    private int _disposed;
 
     public WinEventTrigger(Action<nint> onTopLevelWindowEvent, bool includeOwnProcess = false)
     {
@@ -49,7 +49,7 @@ public sealed class WinEventTrigger : IDisposable
 
     public void Start()
     {
-        if (_disposed || _thread is not null)
+        if (Volatile.Read(ref _disposed) != 0 || _thread is not null)
             return;
 
         _thread = new Thread(PumpLoop)
@@ -58,7 +58,8 @@ public sealed class WinEventTrigger : IDisposable
             IsBackground = true
         };
         _thread.Start();
-        _ready.Wait(TimeSpan.FromSeconds(2));
+        try { _ready.Wait(TimeSpan.FromSeconds(2)); }
+        catch (ObjectDisposedException) { }
     }
 
     private void PumpLoop()
@@ -72,6 +73,8 @@ public sealed class WinEventTrigger : IDisposable
 
         void AddHook(uint evt)
         {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
             var h = SetWinEventHook(evt, evt, 0, _callback, 0, 0, flags);
             if (h != 0)
                 hooks.Add(h);
@@ -83,11 +86,12 @@ public sealed class WinEventTrigger : IDisposable
         AddHook(EVENT_OBJECT_STATECHANGE);
         AddHook(EVENT_OBJECT_NAMECHANGE);
 
-        _ready.Set();
+        try { _ready.Set(); }
+        catch (ObjectDisposedException) { }
 
         try
         {
-            while (!_disposed && GetMessageW(out var msg, 0, 0, 0) > 0)
+            while (Volatile.Read(ref _disposed) == 0 && GetMessageW(out var msg, 0, 0, 0) > 0)
             {
                 TranslateMessage(ref msg);
                 DispatchMessageW(ref msg);
@@ -111,7 +115,7 @@ public sealed class WinEventTrigger : IDisposable
         uint idEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed || hwnd == 0)
+        if (Volatile.Read(ref _disposed) != 0 || hwnd == 0)
             return;
 
         if (idObject is not (OBJID_WINDOW or OBJID_CLIENT))
@@ -133,9 +137,8 @@ public sealed class WinEventTrigger : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        _disposed = true;
 
         var tid = _nativeThreadId;
         if (tid != 0)
@@ -144,7 +147,7 @@ public sealed class WinEventTrigger : IDisposable
         }
 
         try { _thread?.Join(500); } catch { }
-        _ready.Dispose();
+        try { _ready.Dispose(); } catch { }
     }
 
     [StructLayout(LayoutKind.Sequential)]

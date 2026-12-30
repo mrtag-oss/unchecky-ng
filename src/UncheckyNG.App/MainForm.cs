@@ -9,8 +9,10 @@ public sealed class MainForm : Form
 {
     private const uint MSGFLT_ALLOW = 1;
     private static readonly int WmTaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new() { WriteIndented = true };
 
     private readonly string _rulesPath;
+    private readonly Lock _rulesLock = new();
     private RulesConfig _rules;
     private AppSettings _settings;
     private InstallerClassifier _classifier;
@@ -19,14 +21,17 @@ public sealed class MainForm : Form
     private readonly ActivityLog _log;
     private WatchEngine _engine;
     private readonly SemaphoreSlim _engineReloadLock = new(1, 1);
+    private readonly List<IDisposable> _ownedGdiResources = [];
     private UiStrings _t;
     private bool _allowExit;
     private bool _suppressBlockCheckEvent;
     private bool _suppressInitialShow;
+    private bool _manualScanRunning;
     private System.Windows.Forms.Timer? _trayReadyTimer;
     private int _trayReadyAttempts;
     private bool _trayShellSeen;
 
+    private readonly ContextMenuStrip _trayMenu;
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _trayOpenItem;
     private readonly ToolStripMenuItem _trayToggleItem;
@@ -119,7 +124,7 @@ public sealed class MainForm : Form
         _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
         _engine.EventDetected += OnScanEventDetected;
 
-        var menu = new ContextMenuStrip();
+        _trayMenu = new ContextMenuStrip();
         _trayOpenItem = new ToolStripMenuItem(_t.TrayOpen, null, (_, _) => ShowAndActivate());
         _trayToggleItem = new ToolStripMenuItem(_settings.ProtectionEnabled ? _t.BtnPause : _t.BtnResume, null, (_, _) => ToggleProtection());
         _trayCheckUpdatesItem = new ToolStripMenuItem(_t.TrayCheckUpdates, null, async (_, _) => await CheckForUpdatesManualAsync());
@@ -128,13 +133,13 @@ public sealed class MainForm : Form
             Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated
         };
         _trayExitItem = new ToolStripMenuItem(_t.TrayExit, null, (_, _) => ExitApp());
-        menu.Items.AddRange([_trayOpenItem, _trayToggleItem, _trayCheckUpdatesItem, _trayRestartAdminItem, new ToolStripSeparator(), _trayExitItem]);
+        _trayMenu.Items.AddRange([_trayOpenItem, _trayToggleItem, _trayCheckUpdatesItem, _trayRestartAdminItem, new ToolStripSeparator(), _trayExitItem]);
 
         _trayIcon = new NotifyIcon
         {
             Text = "UncheckyNG",
             Icon = TrayIconFactory.CreateShieldIcon(_settings.ProtectionEnabled, _settings.DryRun),
-            ContextMenuStrip = menu,
+            ContextMenuStrip = _trayMenu,
             Visible = true
         };
         _trayIcon.MouseClick += (_, e) =>
@@ -184,13 +189,19 @@ public sealed class MainForm : Form
         }
     }
 
+    private T TrackGdi<T>(T resource) where T : IDisposable
+    {
+        _ownedGdiResources.Add(resource);
+        return resource;
+    }
+
     private void BuildUi()
     {
         Text = _t.AppTitle;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(760, 520);
         Size = new Size(880, 580);
-        Icon = TrayIconFactory.CreateShieldIcon(true, false);
+        Icon = TrackGdi(TrayIconFactory.CreateShieldIcon(true, false));
 
         _tabs = new TabControl { Dock = DockStyle.Fill };
         _tabOverview = BuildOverviewTab();
@@ -212,7 +223,7 @@ public sealed class MainForm : Form
             Height = 40,
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(12, 0, 12, 0),
-            Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
+            Font = TrackGdi(new Font(Font.FontFamily, 10f, FontStyle.Bold)),
             ForeColor = Color.White,
             BackColor = Color.FromArgb(24, 150, 96)
         };
@@ -230,7 +241,7 @@ public sealed class MainForm : Form
         _btnToggle.Click += (_, _) => ToggleProtection();
 
         _btnScanNow = CreateAutoButton(_t.BtnScanNow);
-        _btnScanNow.Click += (_, _) => RunManualScan();
+        _btnScanNow.Click += async (_, _) => await RunManualScanAsync();
 
         _btnClearLog = CreateAutoButton(_t.BtnClearLog);
         _btnClearLog.Click += (_, _) =>
@@ -355,7 +366,7 @@ public sealed class MainForm : Form
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            Font = new Font("Consolas", 9f)
+            Font = TrackGdi(new Font("Consolas", 9f))
         };
 
         page.Controls.Add(_blocksView);
@@ -383,7 +394,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Top,
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 9.5f),
+            Font = TrackGdi(new Font(Font.FontFamily, 9.5f)),
             Padding = new Padding(0, 4, 0, 8)
         };
 
@@ -416,7 +427,7 @@ public sealed class MainForm : Form
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            Font = new Font("Consolas", 9.5f)
+            Font = TrackGdi(new Font("Consolas", 9.5f))
         };
 
         page.Controls.Add(_hostsPreviewBox);
@@ -453,8 +464,9 @@ public sealed class MainForm : Form
         {
             try
             {
-                RulesStore.Save(_rules, _rulesPath);
-                Process.Start(new ProcessStartInfo(_rulesPath) { UseShellExecute = true });
+                lock (_rulesLock)
+                    RulesStore.Save(_rules, _rulesPath);
+                using var _ = Process.Start(new ProcessStartInfo(_rulesPath) { UseShellExecute = true });
             }
             catch (Exception ex)
             {
@@ -482,7 +494,7 @@ public sealed class MainForm : Form
             ReadOnly = true,
             ScrollBars = ScrollBars.Both,
             WordWrap = false,
-            Font = new Font("Consolas", 9f)
+            Font = TrackGdi(new Font("Consolas", 9f))
         };
 
         page.Controls.Add(_rulesBox);
@@ -592,72 +604,112 @@ public sealed class MainForm : Form
         UpdateStatusUi();
     }
 
-    private void RunManualScan()
+    private async Task RunManualScanAsync()
     {
-        var events = new List<ScanEvent>();
-        events.AddRange(_blocker.ScanAndBlockOnce(_settings.DryRun));
-        events.AddRange(_scanner.ScanOnce(_settings.DryRun, _settings.UserExcludedProcesses));
-        foreach (var ev in events)
-        {
-            _log.Add(ev);
-            OnScanEventDetected(ev);
-        }
+        if (_manualScanRunning || _allowExit || IsDisposed)
+            return;
 
-        if (events.Count == 0)
-            MessageBox.Show(this, _t.ScanNoMatches, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
-        else
-            MessageBox.Show(this, string.Format(_t.ScanDoneFormat, events.Count), _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        _manualScanRunning = true;
+        _btnScanNow.Enabled = false;
+        try
+        {
+            var blocker = _blocker;
+            var scanner = _scanner;
+            var dryRun = _settings.DryRun;
+            var excluded = _settings.UserExcludedProcesses.ToList();
+
+            var events = await Task.Run(() =>
+            {
+                var found = new List<ScanEvent>();
+                found.AddRange(blocker.ScanAndBlockOnce(dryRun));
+                found.AddRange(scanner.ScanOnce(dryRun, excluded));
+                return found;
+            });
+
+            if (IsDisposed || _allowExit)
+                return;
+
+            foreach (var ev in events)
+            {
+                _log.Add(ev);
+                OnScanEventDetected(ev);
+            }
+
+            if (events.Count == 0)
+                MessageBox.Show(this, _t.ScanNoMatches, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+                MessageBox.Show(this, string.Format(_t.ScanDoneFormat, events.Count), _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _manualScanRunning = false;
+            if (!IsDisposed)
+                _btnScanNow.Enabled = true;
+        }
     }
 
     private void OnScanEventDetected(ScanEvent ev)
     {
-        if (IsDisposed || !IsHandleCreated)
+        if (_allowExit || IsDisposed || !IsHandleCreated)
             return;
 
-        BeginInvoke(() =>
+        try
         {
-            LoadEventsToList();
-
-            var isRevertWarning = ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted;
-            if (isRevertWarning)
+            BeginInvoke(() =>
             {
-                if (_settings.WarnOnRecheck && !_allowExit)
+                if (_allowExit || IsDisposed)
+                    return;
+
+                LoadEventsToList();
+
+                var isRevertWarning = ev.Action is ControlAction.WarnRechecked or ControlAction.WarnCustomReverted;
+                if (isRevertWarning)
                 {
-                    _lastBalloonNeedsAdmin = false;
-                    _lastBalloonRestoreControlKey = ev.ControlKey;
-                    _lastBalloonUpdateRelease = null;
-                    var title = _t.RecheckWarnTitle.Length <= 63 ? _t.RecheckWarnTitle : _t.BalloonTitle;
-                    _trayIcon.ShowBalloonTip(7000, title, _t.FormatWarningBalloonText(ev), ToolTipIcon.Warning);
-                }
-                return;
-            }
-
-            if (_settings.ShowNotifications && !_allowExit)
-            {
-                _lastBalloonNeedsAdmin = ev.RequiresElevation;
-                _lastBalloonRestoreControlKey = null;
-                _lastBalloonUpdateRelease = null;
-                var controlText = _t.FormatEventControlText(ev);
-                var text = ev.RequiresElevation
-                    ? $"{_t.BalloonNeedAdmin}{ev.ProcessName}"
-                    : $"{(ev.Action switch
+                    if (_settings.WarnOnRecheck && !_allowExit)
                     {
-                        ControlAction.Uncheck => _t.BalloonUnchecked,
-                        ControlAction.SelectCustomOption => _t.BalloonCustom,
-                        ControlAction.DeclineOffer => _t.BalloonDeclinedOffer,
-                        ControlAction.BlockProcess => _t.BalloonBlocked,
-                        ControlAction.RemoveBlockedApp => _t.BalloonRemoved,
-                        _ => _t.BalloonWarn
-                    })}{controlText}";
-                _trayIcon.ShowBalloonTip(
-                    ev.RequiresElevation ? 5000 : 3500,
-                    _t.BalloonTitle,
-                    text,
-                    ev.Action == ControlAction.Warn || ev.RequiresElevation
-                        ? ToolTipIcon.Warning
-                        : ToolTipIcon.Info);
-            }
-        });
+                        _lastBalloonNeedsAdmin = false;
+                        _lastBalloonRestoreControlKey = ev.ControlKey;
+                        _lastBalloonUpdateRelease = null;
+                        var title = _t.RecheckWarnTitle.Length <= 63 ? _t.RecheckWarnTitle : _t.BalloonTitle;
+                        _trayIcon.ShowBalloonTip(7000, title, _t.FormatWarningBalloonText(ev), ToolTipIcon.Warning);
+                    }
+                    return;
+                }
+
+                if (_settings.ShowNotifications && !_allowExit)
+                {
+                    _lastBalloonNeedsAdmin = ev.RequiresElevation;
+                    _lastBalloonRestoreControlKey = null;
+                    _lastBalloonUpdateRelease = null;
+                    var controlText = _t.FormatEventControlText(ev);
+                    var text = ev.RequiresElevation
+                        ? $"{_t.BalloonNeedAdmin}{ev.ProcessName}"
+                        : $"{(ev.Action switch
+                        {
+                            ControlAction.Uncheck => _t.BalloonUnchecked,
+                            ControlAction.SelectCustomOption => _t.BalloonCustom,
+                            ControlAction.DeclineOffer => _t.BalloonDeclinedOffer,
+                            ControlAction.BlockProcess => _t.BalloonBlocked,
+                            ControlAction.RemoveBlockedApp => _t.BalloonRemoved,
+                            _ => _t.BalloonWarn
+                        })}{controlText}";
+                    _trayIcon.ShowBalloonTip(
+                        ev.RequiresElevation ? 5000 : 3500,
+                        _t.BalloonTitle,
+                        text,
+                        ev.Action == ControlAction.Warn || ev.RequiresElevation
+                            ? ToolTipIcon.Warning
+                            : ToolTipIcon.Info);
+                }
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
     }
 
     private void OnBalloonTipClicked()
@@ -685,7 +737,8 @@ public sealed class MainForm : Form
         {
             var restoreKey = _lastBalloonRestoreControlKey;
             _lastBalloonRestoreControlKey = null;
-            _ = Task.Run(() => _scanner.TryRestoreTrackedControl(restoreKey));
+            var scanner = _scanner;
+            _ = Task.Run(() => scanner.TryRestoreTrackedControl(restoreKey));
             return;
         }
 
@@ -736,6 +789,9 @@ public sealed class MainForm : Form
 
     private void UpdateStatusUi()
     {
+        if (_allowExit || IsDisposed)
+            return;
+
         if (!_settings.ProtectionEnabled)
         {
             _statusBanner.Text = _t.StatusPaused;
@@ -888,77 +944,108 @@ public sealed class MainForm : Form
 
     private async void OnBlockRuleItemChecked(object? sender, ItemCheckedEventArgs e)
     {
-        if (_suppressBlockCheckEvent || !_blocksView.IsHandleCreated || e.Item.Tag is not BlockedAppRule rule)
-            return;
+        try
+        {
+            if (_suppressBlockCheckEvent || _allowExit || IsDisposed || !_blocksView.IsHandleCreated || e.Item.Tag is not BlockedAppRule rule)
+                return;
 
-        // WinForms fires ItemChecked for every pre-checked item when the tab's ListView handle is first created.
-        // Ignore no-op notifications where the checkbox state already matches rule.Enabled.
-        if (rule.Enabled == e.Item.Checked)
-            return;
+            // WinForms fires ItemChecked for every pre-checked item when the tab's ListView handle is first created.
+            // Ignore no-op notifications where the checkbox state already matches rule.Enabled.
+            if (rule.Enabled == e.Item.Checked)
+                return;
 
-        rule.Enabled = e.Item.Checked;
-        await SaveAndRestartBlockRulesAsync();
+            lock (_rulesLock)
+                rule.Enabled = e.Item.Checked;
+            await SaveAndRestartBlockRulesAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private async void AddBlockedFileDialog()
     {
-        using var dlg = new OpenFileDialog
+        try
         {
-            Title = _t.BlocksAddFileTitle,
-            Filter = _t.BlocksFileDialogFilter,
-            CheckFileExists = true
-        };
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-            return;
+            using var dlg = new OpenFileDialog
+            {
+                Title = _t.BlocksAddFileTitle,
+                Filter = _t.BlocksFileDialogFilter,
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK)
+                return;
 
-        var fullPath = dlg.FileName;
-        var fileName = Path.GetFileName(fullPath);
-        var isMsi = fullPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+            var fullPath = dlg.FileName;
+            var fileName = Path.GetFileName(fullPath);
+            var isMsi = fullPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
 
-        var origNames = new List<string>();
-        var productPatterns = new List<string>();
-        if (!isMsi && BinaryMetadataInspector.Inspect(fullPath, includeAuthenticode: false) is { } meta)
-        {
-            if (BinaryMetadataInspector.IsSpecificOriginalFileName(meta.OriginalFileName))
-                origNames.Add(meta.OriginalFileName);
-            if (BinaryMetadataInspector.IsSpecificProductName(meta.ProductName))
-                productPatterns.Add(meta.ProductName);
+            var origNames = new List<string>();
+            var productPatterns = new List<string>();
+            if (!isMsi && BinaryMetadataInspector.Inspect(fullPath, includeAuthenticode: false) is { } meta)
+            {
+                if (BinaryMetadataInspector.IsSpecificOriginalFileName(meta.OriginalFileName))
+                    origNames.Add(meta.OriginalFileName);
+                if (BinaryMetadataInspector.IsSpecificProductName(meta.ProductName))
+                    productPatterns.Add(meta.ProductName);
+            }
+
+            var newRule = new BlockedAppRule
+            {
+                Id = $"custom-{Guid.NewGuid():N}",
+                Name = fileName,
+                Enabled = true,
+                ProcessNames = isMsi ? [] : [fileName],
+                PathPatterns = [fullPath],
+                CommandLinePatterns = isMsi ? [$@"(?:^|[\s""'\\]){System.Text.RegularExpressions.Regex.Escape(fileName)}(?=$|[\s""'])"] : [],
+                WindowTitlePatterns = [],
+                PublisherPatterns = [],
+                ProductPatterns = productPatterns,
+                OriginalFileNames = origNames
+            };
+
+            lock (_rulesLock)
+                _rules.BlockedApps.Add(newRule);
+            await SaveAndRestartBlockRulesAsync();
+            if (!IsDisposed && !_allowExit)
+                RefreshBlocksTab();
         }
-
-        var newRule = new BlockedAppRule
+        catch (Exception ex)
         {
-            Id = $"custom-{Guid.NewGuid():N}",
-            Name = fileName,
-            Enabled = true,
-            ProcessNames = isMsi ? [] : [fileName],
-            PathPatterns = [fullPath],
-            CommandLinePatterns = isMsi ? [$@"(?:^|[\s""'\\]){System.Text.RegularExpressions.Regex.Escape(fileName)}(?=$|[\s""'])"] : [],
-            WindowTitlePatterns = [],
-            PublisherPatterns = [],
-            ProductPatterns = productPatterns,
-            OriginalFileNames = origNames
-        };
-
-        _rules.BlockedApps.Add(newRule);
-        await SaveAndRestartBlockRulesAsync();
-        RefreshBlocksTab();
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private async void RemoveSelectedBlockRule()
     {
-        if (_blocksView.SelectedItems.Count == 0)
-            return;
+        try
+        {
+            if (_blocksView.SelectedItems.Count == 0)
+                return;
 
-        var selected = _blocksView.SelectedItems.Cast<ListViewItem>()
-            .Select(i => i.Tag as BlockedAppRule)
-            .Where(r => r is not null)
-            .ToList();
+            var selected = _blocksView.SelectedItems.Cast<ListViewItem>()
+                .Select(i => i.Tag as BlockedAppRule)
+                .Where(r => r is not null)
+                .ToList();
 
-        foreach (var r in selected)
-            _rules.BlockedApps.Remove(r!);
+            lock (_rulesLock)
+            {
+                foreach (var r in selected)
+                    _rules.BlockedApps.Remove(r!);
+            }
 
-        await SaveAndRestartBlockRulesAsync();
-        RefreshBlocksTab();
+            await SaveAndRestartBlockRulesAsync();
+            if (!IsDisposed && !_allowExit)
+                RefreshBlocksTab();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void CleanSystemBlocks()
@@ -979,24 +1066,50 @@ public sealed class MainForm : Form
 
     private async Task SaveAndRestartBlockRulesAsync()
     {
-        await _engineReloadLock.WaitAsync();
+        if (_allowExit || IsDisposed)
+            return;
+
+        var lockAcquired = false;
         try
         {
-            RulesStore.Save(_rules, _rulesPath);
-            await _engine.StopAsync();
-            _blocker = new ProcessBlocker(_rules.BlockedApps);
+            await _engineReloadLock.WaitAsync();
+            lockAcquired = true;
+            if (_allowExit || IsDisposed)
+                return;
+
+            List<BlockedAppRule> blockedSnapshot;
+            lock (_rulesLock)
+            {
+                RulesStore.Save(_rules, _rulesPath);
+                blockedSnapshot = _rules.BlockedApps.ToList();
+            }
+
+            var oldEngine = _engine;
+            oldEngine.EventDetected -= OnScanEventDetected;
+            await oldEngine.StopAsync();
+            oldEngine.Dispose();
+
+            if (_allowExit || IsDisposed)
+                return;
+
+            _blocker = new ProcessBlocker(blockedSnapshot);
             _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
             _engine.EventDetected += OnScanEventDetected;
             _engine.Start();
             RefreshRulesPreview();
         }
+        catch (ObjectDisposedException) { }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
-            _engineReloadLock.Release();
+            if (lockAcquired)
+            {
+                try { _engineReloadLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -1012,19 +1125,42 @@ public sealed class MainForm : Form
 
     private void RefreshRulesPreview()
     {
-        _rulesBox.Text = JsonSerializer.Serialize(_rules, new JsonSerializerOptions { WriteIndented = true });
+        lock (_rulesLock)
+            _rulesBox.Text = JsonSerializer.Serialize(_rules, PrettyJsonOptions);
     }
 
     private async void ReloadRules()
     {
-        await _engineReloadLock.WaitAsync();
+        if (_allowExit || IsDisposed)
+            return;
+
+        var lockAcquired = false;
         try
         {
-            await _engine.StopAsync();
-            _rules = RulesStore.LoadOrCreate(_rulesPath);
+            await _engineReloadLock.WaitAsync();
+            lockAcquired = true;
+            if (_allowExit || IsDisposed)
+                return;
+
+            var oldEngine = _engine;
+            oldEngine.EventDetected -= OnScanEventDetected;
+            await oldEngine.StopAsync();
+            oldEngine.Dispose();
+
+            if (_allowExit || IsDisposed)
+                return;
+
+            var loadedRules = RulesStore.LoadOrCreate(_rulesPath);
+            List<BlockedAppRule> blockedSnapshot;
+            lock (_rulesLock)
+            {
+                _rules = loadedRules;
+                blockedSnapshot = _rules.BlockedApps.ToList();
+            }
+
             _classifier = new InstallerClassifier(_rules);
             _scanner = new WindowScanner(_classifier);
-            _blocker = new ProcessBlocker(_rules.BlockedApps);
+            _blocker = new ProcessBlocker(blockedSnapshot);
             _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
             _engine.EventDetected += OnScanEventDetected;
             _engine.Start();
@@ -1033,13 +1169,18 @@ public sealed class MainForm : Form
             RefreshHostsTab();
             MessageBox.Show(this, _t.RulesReloaded, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
+        catch (ObjectDisposedException) { }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
-            _engineReloadLock.Release();
+            if (lockAcquired)
+            {
+                try { _engineReloadLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -1316,7 +1457,7 @@ public sealed class MainForm : Form
         {
             var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
             var args = Visible ? "--elevated-restart" : "--elevated-restart --minimized";
-            Process.Start(new ProcessStartInfo(exePath, args)
+            using var _ = Process.Start(new ProcessStartInfo(exePath, args)
             {
                 UseShellExecute = true,
                 Verb = "runas"
@@ -1355,16 +1496,21 @@ public sealed class MainForm : Form
             if (_allowExit || IsDisposed || !IsHandleCreated)
                 return;
 
-            BeginInvoke(() =>
+            try
             {
-                if (_allowExit || IsDisposed)
-                    return;
+                BeginInvoke(() =>
+                {
+                    if (_allowExit || IsDisposed)
+                        return;
 
-                _lastBalloonNeedsAdmin = false;
-                _lastBalloonRestoreControlKey = null;
-                _lastBalloonUpdateRelease = release;
-                _trayIcon.ShowBalloonTip(8000, _t.BalloonTitle, _t.FormatUpdateBalloonText(release), ToolTipIcon.Info);
-            });
+                    _lastBalloonNeedsAdmin = false;
+                    _lastBalloonRestoreControlKey = null;
+                    _lastBalloonUpdateRelease = release;
+                    _trayIcon.ShowBalloonTip(8000, _t.BalloonTitle, _t.FormatUpdateBalloonText(release), ToolTipIcon.Info);
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
         catch (OperationCanceledException) { }
         catch { }
@@ -1415,6 +1561,11 @@ public sealed class MainForm : Form
             ShowUpdateDialogAndInstall(result.Release);
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, string.Format(_t.UpdateCheckFailedFormat, ex.Message), _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
         finally
         {
             _checkingUpdates = false;
@@ -1438,7 +1589,7 @@ public sealed class MainForm : Form
 
         try
         {
-            Process.Start(new ProcessStartInfo(dlg.VerifiedInstallerPath)
+            using var _ = Process.Start(new ProcessStartInfo(dlg.VerifiedInstallerPath)
             {
                 UseShellExecute = true
             });
@@ -1458,7 +1609,9 @@ public sealed class MainForm : Form
             if (_allowExit || IsDisposed || !_settings.ProtectionEnabled || _settings.DryRun || !_settings.AutoRemoveBlockedApps)
                 return;
 
-            var rulesSnapshot = _rules.BlockedApps.ToList();
+            List<BlockedAppRule> rulesSnapshot;
+            lock (_rulesLock)
+                rulesSnapshot = _rules.BlockedApps.ToList();
             var report = BlockedAppRemover.RemoveAllEnabled(rulesSnapshot, dryRun: false);
             if (report.Events.Count == 0 || _allowExit || IsDisposed)
                 return;
@@ -1497,7 +1650,9 @@ public sealed class MainForm : Form
 
         try
         {
-            var rulesSnapshot = _rules.BlockedApps.ToList();
+            List<BlockedAppRule> rulesSnapshot;
+            lock (_rulesLock)
+                rulesSnapshot = _rules.BlockedApps.ToList();
             var dryRun = _settings.DryRun;
             var report = await Task.Run(() => BlockedAppRemover.RemoveAllEnabled(rulesSnapshot, dryRun));
             if (IsDisposed || _allowExit)
@@ -1564,16 +1719,27 @@ public sealed class MainForm : Form
         if (_resourcesCleanedUp)
             return;
         _resourcesCleanedUp = true;
+        _allowExit = true;
 
         try { _updateCts.Cancel(); } catch { }
         StopTrayReadinessWatch();
-        try { _engine.Dispose(); } catch { }
+        try
+        {
+            _engine.EventDetected -= OnScanEventDetected;
+            _engine.Dispose();
+        }
+        catch { }
         try
         {
             _trayIcon.Visible = false;
+            _trayIcon.ContextMenuStrip = null;
+            var icon = _trayIcon.Icon;
+            _trayIcon.Icon = null;
+            icon?.Dispose();
             _trayIcon.Dispose();
         }
         catch { }
+        try { _trayMenu.Dispose(); } catch { }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1593,11 +1759,21 @@ public sealed class MainForm : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
-        {
             CleanupRuntimeResources();
-            try { _updateCts.Dispose(); } catch { }
-        }
+
+        // Destroy form and child WinForms controls BEFORE disposing custom Font/Icon GDI objects.
         base.Dispose(disposing);
+
+        if (disposing)
+        {
+            try { _updateCts.Dispose(); } catch { }
+            try { _engineReloadLock.Dispose(); } catch { }
+            foreach (var res in _ownedGdiResources)
+            {
+                try { res.Dispose(); } catch { }
+            }
+            _ownedGdiResources.Clear();
+        }
     }
 
     private const int SW_SHOW = 5;

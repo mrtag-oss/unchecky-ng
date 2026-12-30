@@ -2,7 +2,7 @@ namespace UncheckyNG.Core;
 
 public static class DefaultRules
 {
-    public const int CurrentSchemaVersion = 12;
+    public const int CurrentSchemaVersion = 13;
 
     public static RulesConfig Create() => new()
     {
@@ -80,6 +80,13 @@ public static class DefaultRules
             "explorer",
             "devenv",
             "Code",
+            "Antigravity",
+            "Cursor",
+            "Windsurf",
+            "rider64",
+            "idea64",
+            "webstorm64",
+            "pycharm64",
             "chrome",
             "msedge",
             "firefox",

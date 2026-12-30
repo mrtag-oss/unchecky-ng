@@ -7,7 +7,7 @@ namespace UncheckyNG.App;
 /// Modal dialog for confirming, downloading, and SHA-256-verifying a newer
 /// UncheckyNG installer from official GitHub Releases.
 /// </summary>
-internal sealed class UpdateDialog : Form
+public sealed class UpdateDialog : Form
 {
     private readonly UpdateReleaseInfo _release;
     private readonly UiStrings _t;
@@ -16,6 +16,8 @@ internal sealed class UpdateDialog : Form
     private readonly Button _btnDownload;
     private readonly Button _btnGitHub;
     private readonly Button _btnCancel;
+    private readonly Icon _formIcon;
+    private readonly Font _headerFont;
     private CancellationTokenSource? _downloadCts;
     private bool _downloading;
 
@@ -36,19 +38,21 @@ internal sealed class UpdateDialog : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(520, 225);
-        Icon = TrayIconFactory.CreateShieldIcon(true, false);
+        _formIcon = TrayIconFactory.CreateShieldIcon(true, false);
+        Icon = _formIcon;
 
         var latestStr = UpdateChecker.FormatVersion(release.LatestVersion);
         var currentStr = UpdateChecker.FormatVersion(release.CurrentVersion);
         var sizeStr = UpdateChecker.FormatBytes(release.InstallerSizeBytes);
 
+        _headerFont = new Font(Font.FontFamily, 10.5f, FontStyle.Bold);
         var header = new Label
         {
             Dock = DockStyle.Top,
             Height = 44,
             BackColor = Color.FromArgb(24, 150, 96),
             ForeColor = Color.White,
-            Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold),
+            Font = _headerFont,
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(14, 0, 14, 0),
             Text = string.Format(t.UpdateAvailableHeaderFormat, latestStr, currentStr)
@@ -118,7 +122,9 @@ internal sealed class UpdateDialog : Form
             try
             {
                 if (UpdateChecker.IsTrustedReleasePageUrl(_release.ReleasePageUrl))
-                    Process.Start(new ProcessStartInfo(_release.ReleasePageUrl) { UseShellExecute = true });
+                {
+                    using var _ = Process.Start(new ProcessStartInfo(_release.ReleasePageUrl) { UseShellExecute = true });
+                }
             }
             catch (Exception ex)
             {
@@ -217,6 +223,20 @@ internal sealed class UpdateDialog : Form
                 _lblStatus.Text = string.Empty;
             }
         }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+            {
+                _progressBar.Visible = false;
+                _lblStatus.Text = string.Empty;
+                MessageBox.Show(
+                    this,
+                    string.Format(_t.UpdateDownloadFailedFormat, ex.Message),
+                    _t.UpdateDialogTitle,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
         finally
         {
             _downloading = false;
@@ -271,5 +291,21 @@ internal sealed class UpdateDialog : Form
         if (_downloading && _downloadCts is not null && !_downloadCts.IsCancellationRequested)
             _downloadCts.Cancel();
         base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _downloadCts?.Cancel(); } catch { }
+        }
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            try { _downloadCts?.Dispose(); } catch { }
+            _downloadCts = null;
+            try { _headerFont.Dispose(); } catch { }
+            try { _formIcon.Dispose(); } catch { }
+        }
     }
 }

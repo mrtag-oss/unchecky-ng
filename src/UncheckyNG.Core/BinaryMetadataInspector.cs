@@ -112,13 +112,15 @@ public static class BinaryMetadataInspector
                 out _,
                 out hStore,
                 out hMsg,
-                out _);
+                0);
 
             if (!ok || hStore == 0 || hMsg == 0)
                 return string.Empty;
 
             uint signerInfoSize = 0;
-            if (!CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, 0, ref signerInfoSize) || signerInfoSize == 0)
+            if (!CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, 0, ref signerInfoSize) ||
+                signerInfoSize == 0 ||
+                signerInfoSize > 1024 * 1024)
                 return string.Empty;
 
             pSignerInfo = Marshal.AllocHGlobal((int)signerInfoSize);
@@ -250,7 +252,7 @@ public static class BinaryMetadataInspector
         out uint pdwFormatType,
         out nint phCertStore,
         out nint phMsg,
-        out nint ppvContext);
+        nint ppvContext);
 
     [DllImport("crypt32.dll", SetLastError = true)]
     private static extern bool CryptMsgGetParam(

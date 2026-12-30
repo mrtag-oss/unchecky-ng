@@ -36,7 +36,7 @@ public static class CustomCheckBoxInspector
 
         var width = clientRect.Right - clientRect.Left;
         var height = clientRect.Bottom - clientRect.Top;
-        if (width < 12 || height < 10 || height > 160)
+        if (width < 12 || width > 4096 || height < 10 || height > 160)
             return Unknown();
 
         // We only need the left strip containing the checkbox square, plus margin.
@@ -84,7 +84,7 @@ public static class CustomCheckBoxInspector
     /// </summary>
     public static VisualCheckAnalysis AnalyzePixels(byte[] bgra, int width, int height, int? maxSearchWidth = null)
     {
-        if (bgra.Length < width * height * 4 || width < 12 || height < 10)
+        if (width < 12 || height < 10 || (long)bgra.Length < (long)width * height * 4)
             return Unknown();
 
         var searchW = Math.Min(width, maxSearchWidth ?? Math.Max(48, height * 2));

@@ -13,6 +13,7 @@ public sealed class UninstallForm : Form
     private Label _lblStatus = null!;
     private Button _btnUninstall = null!;
     private Button _btnClose = null!;
+    private readonly List<IDisposable> _ownedGdiResources = [];
     private bool _running;
     private bool _done;
 
@@ -26,10 +27,16 @@ public sealed class UninstallForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ClientSize = new Size(560, 305);
-        Icon = SetupForm.CreateShieldIcon();
+        Icon = TrackGdi(SetupForm.CreateShieldIcon());
 
         BuildUi();
         ApplyLanguage();
+    }
+
+    private T TrackGdi<T>(T resource) where T : IDisposable
+    {
+        _ownedGdiResources.Add(resource);
+        return resource;
     }
 
     private void BuildUi()
@@ -45,7 +52,7 @@ public sealed class UninstallForm : Form
         {
             Location = new Point(16, 18),
             AutoSize = true,
-            Font = new Font(Font.FontFamily, 12f, FontStyle.Bold),
+            Font = TrackGdi(new Font(Font.FontFamily, 12f, FontStyle.Bold)),
             ForeColor = Color.White
         };
         _btnLang = new Button
@@ -125,7 +132,7 @@ public sealed class UninstallForm : Form
             BackColor = Color.FromArgb(196, 52, 52),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold)
+            Font = TrackGdi(new Font(Font.FontFamily, 9.5f, FontStyle.Bold))
         };
         _btnUninstall.FlatAppearance.BorderSize = 0;
         _btnUninstall.Click += async (_, _) => await RunUninstallAsync();
@@ -193,6 +200,8 @@ public sealed class UninstallForm : Form
 
         var reporter = new Progress<(int Percent, string Message)>(p =>
         {
+            if (IsDisposed)
+                return;
             _progress.Value = Math.Clamp(p.Percent, 0, 100);
             _lblStatus.Text = p.Message;
         });
@@ -200,6 +209,8 @@ public sealed class UninstallForm : Form
         try
         {
             await Task.Run(() => SetupEngine.Uninstall(opts, reporter));
+            if (IsDisposed)
+                return;
             _done = true;
             _lblStatus.ForeColor = Color.FromArgb(20, 128, 82);
             _btnUninstall.BackColor = Color.FromArgb(24, 150, 96);
@@ -209,15 +220,31 @@ public sealed class UninstallForm : Form
         }
         catch (Exception ex)
         {
-            _lblStatus.ForeColor = Color.Firebrick;
-            _lblStatus.Text = ex.Message;
-            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            _btnUninstall.Enabled = true;
-            _btnClose.Enabled = true;
+            if (!IsDisposed)
+            {
+                _lblStatus.ForeColor = Color.Firebrick;
+                _lblStatus.Text = ex.Message;
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                _btnUninstall.Enabled = true;
+                _btnClose.Enabled = true;
+            }
         }
         finally
         {
             _running = false;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var res in _ownedGdiResources)
+            {
+                try { res.Dispose(); } catch { }
+            }
+            _ownedGdiResources.Clear();
         }
     }
 }

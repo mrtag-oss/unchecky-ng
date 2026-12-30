@@ -508,6 +508,7 @@ public sealed class ProcessBlocker
 
     private void PruneDeadPids(HashSet<int> activePids)
     {
+        var nowTick = Environment.TickCount64;
         lock (_stateLock)
         {
             _reportedPids.RemoveWhere(key =>
@@ -517,6 +518,13 @@ public sealed class ProcessBlocker
                     return true;
                 return !activePids.Contains(pid);
             });
+
+            if (_failedLogCooldown.Count > 0)
+            {
+                var expired = _failedLogCooldown.Where(kv => kv.Value <= nowTick).Select(kv => kv.Key).ToList();
+                foreach (var k in expired)
+                    _failedLogCooldown.Remove(k);
+            }
         }
     }
 

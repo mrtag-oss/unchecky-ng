@@ -4,7 +4,7 @@
 ; for all 32 UncheckyNG app languages), and clean uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.7"
+  #define MyAppVersion "1.0.8"
 #endif
 
 #define MyAppName "UncheckyNG"

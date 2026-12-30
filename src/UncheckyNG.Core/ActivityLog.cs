@@ -7,7 +7,11 @@ public sealed class ActivityLog
     private readonly Lock _lock = new();
     private readonly List<ScanEvent> _events = [];
     private readonly string _logPath;
+    private bool _dirEnsured;
+    private int _appendsSinceTrimCheck;
     private const int MaxInMemory = 500;
+    private const long MaxLogFileBytes = 512 * 1024;
+    private const int TrimCheckInterval = 64;
 
     public event Action<ScanEvent>? EntryAdded;
 
@@ -35,11 +39,22 @@ public sealed class ActivityLog
 
             try
             {
-                var dir = Path.GetDirectoryName(_logPath);
-                if (!string.IsNullOrEmpty(dir))
-                    Directory.CreateDirectory(dir);
+                if (!_dirEnsured)
+                {
+                    var dir = Path.GetDirectoryName(_logPath);
+                    if (!string.IsNullOrEmpty(dir))
+                        Directory.CreateDirectory(dir);
+                    _dirEnsured = true;
+                }
+
                 var line = JsonSerializer.Serialize(entry) + Environment.NewLine;
                 File.AppendAllText(_logPath, line);
+
+                if (++_appendsSinceTrimCheck >= TrimCheckInterval)
+                {
+                    _appendsSinceTrimCheck = 0;
+                    TrimDiskLogIfOversizedLocked();
+                }
             }
             catch
             {
@@ -55,6 +70,7 @@ public sealed class ActivityLog
         lock (_lock)
         {
             _events.Clear();
+            _appendsSinceTrimCheck = 0;
             try
             {
                 if (File.Exists(_logPath))
@@ -64,6 +80,26 @@ public sealed class ActivityLog
         }
     }
 
+    private void TrimDiskLogIfOversizedLocked(bool force = false)
+    {
+        try
+        {
+            var fi = new FileInfo(_logPath);
+            if (!fi.Exists || (!force && fi.Length <= MaxLogFileBytes))
+                return;
+
+            // Rewrite with the most recent in-memory entries in chronological order.
+            var tmpPath = _logPath + ".tmp";
+            using (var sw = new StreamWriter(tmpPath, append: false))
+            {
+                for (var i = _events.Count - 1; i >= 0; i--)
+                    sw.WriteLine(JsonSerializer.Serialize(_events[i]));
+            }
+            File.Move(tmpPath, _logPath, overwrite: true);
+        }
+        catch { }
+    }
+
     private void LoadRecent()
     {
         if (!File.Exists(_logPath))
@@ -71,19 +107,45 @@ public sealed class ActivityLog
 
         try
         {
-            var lines = File.ReadAllLines(_logPath);
-            for (var i = lines.Length - 1; i >= 0 && _events.Count < MaxInMemory; i--)
+            // Stream line-by-line into a bounded ring buffer so even a huge legacy log file
+            // never spikes memory during startup.
+            var tail = new Queue<string>(MaxInMemory + 1);
+            var totalLines = 0;
+            using (var sr = new StreamReader(_logPath))
             {
-                if (string.IsNullOrWhiteSpace(lines[i]))
-                    continue;
-                var ev = JsonSerializer.Deserialize<ScanEvent>(lines[i]);
-                if (ev is not null)
-                    _events.Add(ev);
+                string? line;
+                while ((line = sr.ReadLine()) is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+                    totalLines++;
+                    if (tail.Count >= MaxInMemory)
+                        tail.Dequeue();
+                    tail.Enqueue(line);
+                }
             }
+
+            var recentLines = tail.ToArray();
+            for (var i = recentLines.Length - 1; i >= 0 && _events.Count < MaxInMemory; i--)
+            {
+                try
+                {
+                    var ev = JsonSerializer.Deserialize<ScanEvent>(recentLines[i]);
+                    if (ev is not null)
+                        _events.Add(ev);
+                }
+                catch
+                {
+                    // Skip individual corrupted lines instead of discarding the rest of the log.
+                }
+            }
+
+            if (totalLines > MaxInMemory * 2)
+                TrimDiskLogIfOversizedLocked(force: true);
         }
         catch
         {
-            // Ignore corrupted log lines.
+            // Ignore unreadable log file.
         }
     }
 }
