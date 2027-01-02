@@ -2,7 +2,7 @@ namespace UncheckyNG.Core;
 
 public static class DefaultRules
 {
-    public const int CurrentSchemaVersion = 13;
+    public const int CurrentSchemaVersion = 14;
 
     public static RulesConfig Create() => new()
     {
@@ -68,6 +68,11 @@ public static class DefaultRules
             @"instup",
             @"downloader",
             @"updater"
+        ],
+
+        EmbeddedUpdaterProcesses =
+        [
+            "Zona"
         ],
 
         ExcludedProcesses =

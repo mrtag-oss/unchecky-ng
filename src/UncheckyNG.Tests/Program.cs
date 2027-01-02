@@ -2230,6 +2230,325 @@ internal static class Program
             }
         });
 
+        Test("In-app embedded updater (Zona 'Зона рекомендует') CSS-hidden web checkboxes, visual strip detector, and false-positive guards", () =>
+        {
+            // 1. Schema v13 -> v14 migration adds EmbeddedUpdaterProcesses ("Zona")
+            var tmpRulesPath = Path.Combine(Path.GetTempPath(), $"unchecky_v13_{Guid.NewGuid():N}.json");
+            try
+            {
+                var v13 = DefaultRules.Create();
+                v13.SchemaVersion = 13;
+                v13.EmbeddedUpdaterProcesses.Clear();
+                RulesStore.Save(v13, tmpRulesPath);
+                var migrated = RulesStore.LoadOrCreate(tmpRulesPath);
+                AssertEq(DefaultRules.CurrentSchemaVersion, migrated.SchemaVersion, "Migrated to current schema version");
+                AssertTrue(migrated.EmbeddedUpdaterProcesses.Contains("Zona", StringComparer.OrdinalIgnoreCase),
+                    "Schema migration added Zona to EmbeddedUpdaterProcesses");
+            }
+            finally
+            {
+                try { File.Delete(tmpRulesPath); } catch { }
+            }
+
+            // 2. Classifier distinguishes EmbeddedUpdater vs Installer and honors user exclusions
+            var zonaWin = new WindowCandidate(42, 4242, "Zona", "SWT_Window0", "Zona");
+            AssertFalse(classifier.IsInstallerWindow(zonaWin), "Zona main app is not classified as generic installer");
+            AssertTrue(classifier.IsEmbeddedUpdaterWindow(zonaWin), "Zona main app is classified as EmbeddedUpdater");
+            AssertEq(WindowScanKind.EmbeddedUpdater, classifier.ClassifyWindow(zonaWin), "ClassifyWindow -> EmbeddedUpdater");
+            AssertEq(WindowScanKind.None, classifier.ClassifyWindow(zonaWin, ["Zona"]), "User exclusion disables EmbeddedUpdater scan");
+
+            // 3. High-confidence hidden-offer label matcher accepts all 3 Zona Yandex offers and rejects movie/badge/EULA text
+            AssertTrue(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Загрузить и установить Яндекс.Браузер", out var d1) && d1.Action == ControlAction.Uncheck,
+                "Zona Yandex Browser hidden label matched");
+            AssertTrue(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Загрузить и установить настройки быстрого доступа к поиску и сервисам Яндекса", out var d2) && d2.Action == ControlAction.Uncheck,
+                "Zona Yandex Search quick-access hidden label matched");
+            AssertTrue(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Загрузить и установить расширения Яндекса для браузеров", out var d3) && d3.Action == ControlAction.Uncheck,
+                "Zona Yandex browser extensions hidden label matched");
+
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Opera", out _), "Bare movie title 'Opera' rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Norton", out _), "Bare name 'Norton' rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Яндекс", out _), "Corner logo badge 'Яндекс' rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Зона рекомендует", out _), "Modal heading rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Узнать подробности", out _), "Details link rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(zonaWin, "Не устанавливать Яндекс.Браузер", out _), "Opt-out text rejected");
+            AssertFalse(classifier.IsHighConfidenceHiddenOfferLabel(
+                zonaWin,
+                "Устанавливая рекомендуемое Зоной программное обеспечение, Вы соглашаетесь с лицензионным соглашением настольного ПО Яндекса и Яндекс.Браузера.",
+                out _), "Footer EULA text rejected");
+
+            // 4. Visual strip detector handles Zona's translucent dark-blue box + white checkmark extending across top-right corner
+            var zonaCheckedStrip = RenderZonaStyleStrip(checkedGlyph: true, withBox: true, withText: false);
+            var zonaUncheckedStrip = RenderZonaStyleStrip(checkedGlyph: false, withBox: true, withText: false);
+            var zonaEmptyStrip = RenderZonaStyleStrip(checkedGlyph: false, withBox: false, withText: false);
+            var zonaPlainTextStrip = RenderZonaStyleStrip(checkedGlyph: false, withBox: false, withText: true);
+
+            var rChecked = CustomCheckBoxInspector.AnalyzeAdjacentCheckboxStrip(zonaCheckedStrip, 42, 34);
+            var rUnchecked = CustomCheckBoxInspector.AnalyzeAdjacentCheckboxStrip(zonaUncheckedStrip, 42, 34);
+            var rEmpty = CustomCheckBoxInspector.AnalyzeAdjacentCheckboxStrip(zonaEmptyStrip, 42, 34);
+            var rPlainText = CustomCheckBoxInspector.AnalyzeAdjacentCheckboxStrip(zonaPlainTextStrip, 42, 34);
+
+            AssertEq(VisualCheckState.Checked, rChecked.State, $"Zona translucent checked strip detected (ratio={rChecked.StrongInteriorRatio:F3})");
+            AssertEq(VisualCheckState.Unchecked, rUnchecked.State, $"Zona translucent unchecked strip detected (ratio={rUnchecked.StrongInteriorRatio:F3})");
+            AssertEq(VisualCheckState.Unknown, rEmpty.State, "Empty blue background strip rejected");
+            AssertEq(VisualCheckState.Unknown, rPlainText.State, "Plain white text on blue background without checkbox rejected");
+
+            // 5. Live end-to-end simulation of Zona's "Зона рекомендует" modal:
+            //    3 CSS-hidden visual checkboxes (painted onto the blue panel next to UIA Text labels, NO CheckBox controls!),
+            //    plus Skip All / Decline / Accept / Back / Обновить buttons that MUST NOT be clicked on EmbeddedUpdater windows!
+            var embeddedRules = DefaultRules.Create();
+            embeddedRules.ExcludedProcesses.RemoveAll(p => string.Equals(p, "UncheckyNG.Tests", StringComparison.OrdinalIgnoreCase));
+            embeddedRules.EmbeddedUpdaterProcesses.Add("UncheckyNG.Tests");
+            var embeddedClassifier = new InstallerClassifier(embeddedRules);
+            var embeddedScanner = new WindowScanner(embeddedClassifier) { EmbeddedUpdaterScanCooldownMs = 0 };
+
+            bool[] offerChecked = [true, true, true];
+            Rectangle[] boxRects =
+            [
+                new Rectangle(24, 62, 16, 16),
+                new Rectangle(24, 88, 16, 16),
+                new Rectangle(24, 114, 16, 16)
+            ];
+            string[] offerTexts =
+            [
+                "Загрузить и установить Яндекс.Браузер",
+                "Загрузить и установить настройки быстрого доступа к поиску и сервисам Яндекса",
+                "Загрузить и установить расширения Яндекса для браузеров"
+            ];
+
+            var buttonClickCount = 0;
+            using var form = new Form
+            {
+                Text = "Zona", // Intentionally NOT matching InstallerTitlePatterns — only EmbeddedUpdaterProcesses matches!
+                Width = 620,
+                Height = 320,
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(120, 120),
+                BackColor = Color.FromArgb(39, 109, 169),
+                FormBorderStyle = FormBorderStyle.FixedDialog
+            };
+
+            using var headingFont = new Font("Segoe UI", 14f, FontStyle.Bold);
+            var heading = new Label
+            {
+                Text = "Зона рекомендует",
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                Font = headingFont,
+                Location = new Point(24, 16),
+                AutoSize = true
+            };
+            form.Controls.Add(heading);
+
+            var offerLabels = new Label[3];
+            for (var i = 0; i < 3; i++)
+            {
+                var idx = i;
+                var lbl = new Label
+                {
+                    Text = offerTexts[i],
+                    ForeColor = Color.White,
+                    BackColor = Color.Transparent,
+                    Location = new Point(48, boxRects[i].Y + 1),
+                    AutoSize = true
+                };
+                lbl.Click += (_, _) =>
+                {
+                    offerChecked[idx] = !offerChecked[idx];
+                    form.Invalidate();
+                    form.Update();
+                };
+                offerLabels[i] = lbl;
+                form.Controls.Add(lbl);
+            }
+
+            var eulaLabel = new Label
+            {
+                Text = "Устанавливая рекомендуемое Зоной программное обеспечение, Вы соглашаетесь с лицензионным соглашением настольного ПО Яндекса и Яндекс.Браузера.",
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                Location = new Point(24, 162),
+                Size = new Size(340, 46)
+            };
+            form.Controls.Add(eulaLabel);
+
+            // Include BOTH Zona's real buttons AND Decline/Accept to prove Tier 4 button clicking is disabled on EmbeddedUpdater windows!
+            var btnBack = new Button { Text = "Назад", Location = new Point(380, 174), Width = 80 };
+            var btnUpdate = new Button { Text = "Обновить", Location = new Point(470, 174), Width = 90 };
+            var btnDecline = new Button { Text = "Skip All", Location = new Point(380, 215), Width = 80 };
+            var btnAccept = new Button { Text = "Accept", Location = new Point(470, 215), Width = 90 };
+            btnBack.Click += (_, _) => buttonClickCount++;
+            btnUpdate.Click += (_, _) => buttonClickCount++;
+            btnDecline.Click += (_, _) => buttonClickCount++;
+            btnAccept.Click += (_, _) => buttonClickCount++;
+            form.Controls.AddRange([btnBack, btnUpdate, btnDecline, btnAccept]);
+
+            form.Paint += (_, e) =>
+            {
+                using var boxFill = new SolidBrush(Color.FromArgb(33, 84, 127));
+                using var chkPen = new Pen(Color.White, 2f);
+                for (var i = 0; i < 3; i++)
+                {
+                    var r = boxRects[i];
+                    e.Graphics.FillRectangle(boxFill, r);
+                    if (offerChecked[i])
+                    {
+                        e.Graphics.DrawLines(chkPen, [
+                            new Point(r.X + 3, r.Y + 7),
+                            new Point(r.X + 7, r.Y + 11),
+                            new Point(r.X + 15, r.Y + 1)
+                        ]);
+                    }
+                }
+            };
+
+            form.MouseUp += (_, e) =>
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    if (boxRects[i].Contains(e.Location))
+                    {
+                        offerChecked[i] = !offerChecked[i];
+                        form.Invalidate();
+                        form.Update();
+                        break;
+                    }
+                }
+            };
+
+            form.Show();
+            form.Activate();
+            Application.DoEvents();
+            Thread.Sleep(60);
+            Application.DoEvents();
+
+            try
+            {
+                var hwnd = form.Handle;
+                IReadOnlyList<ScanEvent> ScanNow()
+                {
+                    var task = Task.Run(() => embeddedScanner.ScanSingleWindow(hwnd, dryRun: false));
+                    PumpUntilDone(task);
+                    return task.GetAwaiter().GetResult();
+                }
+
+                // Pass 1: all 3 Zona Yandex checkboxes are unchecked automatically; NO push buttons clicked!
+                var ev1 = ScanNow();
+                AssertFalse(offerChecked[0], "Zona offer #1 (Yandex Browser) unchecked automatically");
+                AssertFalse(offerChecked[1], "Zona offer #2 (Yandex Search quick access) unchecked automatically");
+                AssertFalse(offerChecked[2], "Zona offer #3 (Yandex browser extensions) unchecked automatically");
+                AssertEq(0, buttonClickCount, "EmbeddedUpdater mode NEVER clicks push buttons (Back/Update/Skip All/Accept)");
+                AssertEq(3, ev1.Count(e => e.Action == ControlAction.Uncheck && e.Applied), "Logged 3 applied Uncheck events");
+
+                // Pass 2: re-scanning unchecked boxes must NOT toggle them back ON!
+                var ev2 = ScanNow();
+                AssertFalse(offerChecked[0] || offerChecked[1] || offerChecked[2], "All 3 offers stay unchecked on re-scan");
+                AssertEq(0, ev2.Count, "Second scan produces zero duplicate events");
+
+                // Pass 3: if user manually re-checks offer #1, WarnRechecked fires and TryRestoreTrackedControl unchecks it again!
+                offerChecked[0] = true;
+                form.Invalidate();
+                form.Update();
+                Application.DoEvents();
+
+                var ev3 = ScanNow();
+                var recheckEv = ev3.FirstOrDefault(e => e.Action == ControlAction.WarnRechecked);
+                AssertTrue(recheckEv is not null, "Re-checked Zona visual offer triggered WarnRechecked notification");
+                AssertTrue(offerChecked[0], "UncheckyNG did not fight the user's re-check silently");
+
+                var restoreTask = Task.Run(() => embeddedScanner.TryRestoreTrackedControl(recheckEv!.ControlKey));
+                PumpUntilDone(restoreTask);
+                AssertTrue(restoreTask.GetAwaiter().GetResult(), "TryRestoreTrackedControl unchecked Zona visual checkbox on user confirmation");
+                AssertFalse(offerChecked[0], "Zona offer #1 is unchecked again after confirmation");
+            }
+            finally
+            {
+                form.Close();
+            }
+        });
+
+        Test("UAC confirmation for Pause/Resume: nonce validation, helper flags, fail-closed checks, elevated resume guard, shield icon, and live --uac-confirm", () =>
+        {
+            // 1. Helper arg classification & strict 128-bit hex nonce validation
+            AssertTrue(UacConfirmationHelper.IsHelperArg("--uac-confirm"), "--uac-confirm recognized as helper arg");
+            AssertTrue(UacConfirmationHelper.IsHelperArg("--UAC-PROMPT-BRIDGE"), "--uac-prompt-bridge recognized case-insensitively");
+            AssertFalse(UacConfirmationHelper.IsHelperArg("--minimized"), "--minimized is not a UAC helper arg");
+            AssertFalse(UacConfirmationHelper.IsHelperArg("--resume-protection"), "--resume-protection is not a UAC helper arg");
+
+            const string validNonce = "0123456789abcdef0123456789ABCDEF";
+            AssertTrue(UacConfirmationHelper.IsValidNonce(validNonce), "32-char hex nonce accepted");
+            AssertFalse(UacConfirmationHelper.IsValidNonce("short"), "Short nonce rejected");
+            AssertFalse(UacConfirmationHelper.IsValidNonce("0123456789abcdef0123456789abcdeZ"), "Non-hex nonce rejected");
+            AssertFalse(UacConfirmationHelper.IsValidNonce(@"..\evil\path\0123456789abcdef01"), "Path traversal nonce rejected");
+
+            AssertEq(validNonce.ToUpperInvariant(), UacConfirmationHelper.TryParseNonceArg(["--uac-prompt-bridge", $"--uac-id={validNonce}"]), "Valid --uac-id parsed & normalized");
+            AssertEq((string?)null, UacConfirmationHelper.TryParseNonceArg(["--uac-prompt-bridge", "--uac-id=bad"]), "Invalid --uac-id rejected");
+            AssertEq((string?)null, UacConfirmationHelper.TryParseNonceArg(["--uac-prompt-bridge"]), "Missing --uac-id returns null");
+            AssertTrue(UacConfirmationHelper.BuildOkEventName(validNonce).StartsWith(@"Local\UncheckyNG.UacOk.", StringComparison.Ordinal), "Named EventWaitHandle uses Local namespace");
+
+            // 2. Program.ShouldAutoElevate never interferes with UAC helper flags
+            var adminSettings = new AppSettings { RunAsAdministrator = true };
+            AssertFalse(UncheckyNG.App.Program.ShouldAutoElevate(adminSettings, isElevated: false, [UacConfirmationHelper.ConfirmArg]),
+                "--uac-confirm skips ShouldAutoElevate");
+            AssertFalse(UncheckyNG.App.Program.ShouldAutoElevate(adminSettings, isElevated: false, [UacConfirmationHelper.BridgeArg, $"--uac-id={validNonce}"]),
+                "--uac-prompt-bridge skips ShouldAutoElevate");
+
+            // 3. --resume-protection applies ONLY when actually elevated (cannot bypass UAC un-elevated)
+            AssertTrue(UncheckyNG.App.Program.ShouldApplyResumeProtection(["--elevated-restart", "--resume-protection"], isElevated: true),
+                "Elevated --resume-protection applies");
+            AssertFalse(UncheckyNG.App.Program.ShouldApplyResumeProtection(["--elevated-restart", "--resume-protection"], isElevated: false),
+                "Un-elevated --resume-protection rejected");
+            AssertFalse(UncheckyNG.App.Program.ShouldApplyResumeProtection(["--elevated-restart"], isElevated: true),
+                "Normal elevated restart without --resume-protection does not force resume");
+
+            // 4. Fail-closed on invalid executable path
+            var missingRes = UacConfirmationHelper.RequestUacConfirmation(@"C:\NonExistent_UncheckyNG_Path\missing.exe");
+            AssertEq(UacConfirmationStatus.Failed, missingRes.Status, "Missing executable fails closed (never silently confirms)");
+
+            // 5. Native Windows UAC shield stock icon loads and disposes cleanly
+            using var shieldBmp = TrayIconFactory.TryCreateUacShieldBitmap();
+            AssertTrue(shieldBmp is not null && shieldBmp.Width >= 16 && shieldBmp.Height >= 16,
+                "Native Windows SIID_SHIELD bitmap loaded cleanly");
+
+            // 6. Live --uac-confirm --uac-id=<nonce> signals the named EventWaitHandle and exits 0
+            //    immediately even while the single-instance mutex is held
+            var repoRoot = FindRepoRoot();
+            if (repoRoot is not null)
+            {
+                var helperSource = File.ReadAllText(Path.Combine(repoRoot, "src", "UncheckyNG.Core", "UacConfirmationHelper.cs"));
+                AssertFalse(helperSource.Contains("CreateProcessWithTokenW", StringComparison.Ordinal), "UacConfirmationHelper avoids CreateProcessWithTokenW");
+                AssertFalse(helperSource.Contains("DuplicateTokenEx", StringComparison.Ordinal), "UacConfirmationHelper avoids DuplicateTokenEx");
+                AssertFalse(helperSource.Contains("SeImpersonatePrivilege", StringComparison.Ordinal), "UacConfirmationHelper avoids SeImpersonatePrivilege");
+
+                var appExe = Path.Combine(repoRoot, "src", "UncheckyNG.App", "bin", "Release", "net10.0-windows", "UncheckyNG.exe");
+                if (File.Exists(appExe))
+                {
+                    var liveNonce = Guid.NewGuid().ToString("N").ToUpperInvariant();
+                    using var okEvent = new EventWaitHandle(false, EventResetMode.ManualReset, UacConfirmationHelper.BuildOkEventName(liveNonce));
+                    using var heldMutex = new Mutex(true, @"Local\UncheckyNG.SingleInstance", out var owned);
+                    try
+                    {
+                        using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                            appExe,
+                            $"{UacConfirmationHelper.ConfirmArg} {UacConfirmationHelper.IdArgPrefix}{liveNonce}")
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        });
+                        AssertTrue(proc is not null && proc.WaitForExit(5000), "--uac-confirm helper exited within 5s");
+                        AssertEq(0, proc!.ExitCode, "--uac-confirm exited with code 0 even with single-instance mutex held");
+                        AssertTrue(okEvent.WaitOne(1000), "--uac-confirm signaled the named EventWaitHandle cleanly");
+                    }
+                    finally
+                    {
+                        if (owned)
+                        {
+                            try { heldMutex.ReleaseMutex(); } catch { }
+                        }
+                    }
+                }
+            }
+        });
+
         Console.WriteLine($"Result: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
     }
@@ -2351,6 +2670,45 @@ internal static class Program
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    private static byte[] RenderZonaStyleStrip(bool checkedGlyph, bool withBox, bool withText)
+    {
+        const int width = 42, height = 34;
+        using var bmp = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.FromArgb(39, 109, 169));
+            if (withBox)
+            {
+                const int bx = 14, by = 9, s = 16;
+                using var fillBrush = new SolidBrush(Color.FromArgb(33, 84, 127));
+                g.FillRectangle(fillBrush, bx, by, s, s);
+                if (checkedGlyph)
+                {
+                    using var chkPen = new Pen(Color.White, 2f);
+                    g.DrawLines(chkPen, [new Point(bx + 3, by + 7), new Point(bx + 7, by + 11), new Point(bx + 15, by + 1)]);
+                }
+            }
+            if (withText)
+            {
+                using var font = new Font("Segoe UI", 9.5f);
+                TextRenderer.DrawText(g, "Загр", font, new Point(2, 8), Color.White);
+            }
+        }
+
+        var rect = new Rectangle(0, 0, width, height);
+        var data = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            var buf = new byte[width * height * 4];
+            Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+            return buf;
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
 
     private static byte[] RenderSyntheticCheckBox(
         int width, int height, Color bg, Color tlBorder, Color brBorder, Color boxFill, Color checkColor, bool checkedGlyph)

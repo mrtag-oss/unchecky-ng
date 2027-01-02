@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 13,
+  "schemaVersion": 14,
   "installerWindowClasses": [
     "TWizardForm",
     "TSetupForm",
@@ -55,6 +55,9 @@
     "instup",
     "downloader",
     "updater"
+  ],
+  "embeddedUpdaterProcesses": [
+    "Zona"
   ],
   "excludedProcesses": [
     "UncheckyNG",

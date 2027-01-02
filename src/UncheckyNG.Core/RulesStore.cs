@@ -87,6 +87,8 @@ public static class RulesStore
         MergeUnique(target.InstallerWindowClasses, defaults.InstallerWindowClasses, StringComparer.OrdinalIgnoreCase);
         MergeUnique(target.InstallerTitlePatterns, defaults.InstallerTitlePatterns, StringComparer.Ordinal);
         MergeUnique(target.InstallerProcessPatterns, defaults.InstallerProcessPatterns, StringComparer.Ordinal);
+        target.EmbeddedUpdaterProcesses ??= [];
+        MergeUnique(target.EmbeddedUpdaterProcesses, defaults.EmbeddedUpdaterProcesses, StringComparer.OrdinalIgnoreCase);
         MergeUnique(target.ExcludedProcesses, defaults.ExcludedProcesses, StringComparer.OrdinalIgnoreCase);
         MergeUnique(target.ExcludedProcessPatterns, defaults.ExcludedProcessPatterns, StringComparer.Ordinal);
         MergeUnique(target.LicenseGuardPatterns, defaults.LicenseGuardPatterns, StringComparer.Ordinal);

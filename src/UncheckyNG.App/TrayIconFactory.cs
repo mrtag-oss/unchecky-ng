@@ -74,6 +74,52 @@ public static class TrayIconFactory
         }
     }
 
+    /// <summary>
+    /// Returns a 16x16 Bitmap of the native Windows UAC shield stock icon (SIID_SHIELD),
+    /// or null if unavailable. Caller owns and must dispose the returned Bitmap.
+    /// </summary>
+    public static Bitmap? TryCreateUacShieldBitmap()
+    {
+        try
+        {
+            var sii = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
+            if (SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICON | SHGSI_SMALLICON, ref sii) != 0 || sii.hIcon == 0)
+                return null;
+
+            try
+            {
+                using var ico = Icon.FromHandle(sii.hIcon);
+                return ico.ToBitmap();
+            }
+            finally
+            {
+                DestroyIcon(sii.hIcon);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private const uint SIID_SHIELD = 77;
+    private const uint SHGSI_ICON = 0x000000100;
+    private const uint SHGSI_SMALLICON = 0x000000001;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHSTOCKICONINFO
+    {
+        public uint cbSize;
+        public nint hIcon;
+        public int iSysImageIndex;
+        public int iIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szPath;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetStockIconInfo(uint siid, uint uFlags, ref SHSTOCKICONINFO psii);
+
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(nint handle);
 }

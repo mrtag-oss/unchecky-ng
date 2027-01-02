@@ -12,6 +12,13 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Fast, zero-UI UAC confirmation helper processes (never touch single-instance mutex or console).
+        if (args.Length > 0 && string.Equals(args[0], UacConfirmationHelper.ConfirmArg, StringComparison.OrdinalIgnoreCase))
+            return UacConfirmationHelper.RunElevatedConfirm(args);
+
+        if (args.Length > 0 && string.Equals(args[0], UacConfirmationHelper.BridgeArg, StringComparison.OrdinalIgnoreCase))
+            return UacConfirmationHelper.RunMediumIntegrityBridge(args);
+
         if (args.Any(IsCliFlag))
             return RunCli(args);
 
@@ -67,6 +74,13 @@ public static class Program
             return 0;
         }
 
+        if (ShouldApplyResumeProtection(args, ProcessPrivilegeHelper.IsCurrentProcessElevated) &&
+            !launchSettings.ProtectionEnabled)
+        {
+            launchSettings.ProtectionEnabled = true;
+            SettingsStore.Save(launchSettings);
+        }
+
         try
         {
             ApplicationConfiguration.Initialize();
@@ -99,12 +113,16 @@ public static class Program
             return false;
 
         if (args.Any(a =>
+                UacConfirmationHelper.IsHelperArg(a) ||
                 string.Equals(a, "--no-uac", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(a, "--elevated-restart", StringComparison.OrdinalIgnoreCase)))
             return false;
 
         return true;
     }
+
+    public static bool ShouldApplyResumeProtection(string[] args, bool isElevated) =>
+        isElevated && args.Any(a => string.Equals(a, UacConfirmationHelper.ResumeProtectionArg, StringComparison.OrdinalIgnoreCase));
 
     private static bool TryRelaunchElevated(string[] originalArgs)
     {

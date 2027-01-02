@@ -7,7 +7,13 @@ public sealed class InstallerClassifier
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
     private const RegexOptions RxOpts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
 
+    private static readonly Regex HiddenOfferActionHintRx = new(
+        @"\b(install|download|add|set|make|enable|try|get|launch|activate|update|browser|search|toolbar|extension|plugin|antivirus|service|companion)\b|установ\w*|загруз\w*|скача\w*|добав\w*|включ\w*|сдела\w*|назнач\w*|использ\w*|браузер\w*|поиск\w*|расширен\w*|сервис\w*|антивирус\w*|панел\w*",
+        RxOpts,
+        RegexTimeout);
+
     private readonly HashSet<string> _installerClasses;
+    private readonly HashSet<string> _embeddedUpdaterProcesses;
     private readonly HashSet<string> _excludedProcesses;
     private readonly Regex[] _installerTitleRx;
     private readonly Regex[] _installerProcessRx;
@@ -41,6 +47,9 @@ public sealed class InstallerClassifier
     {
         Rules = rules;
         _installerClasses = new HashSet<string>(rules.InstallerWindowClasses, StringComparer.OrdinalIgnoreCase);
+        _embeddedUpdaterProcesses = new HashSet<string>(
+            (rules.EmbeddedUpdaterProcesses ?? []).Select(NormalizeProcessName).Where(s => !string.IsNullOrWhiteSpace(s)),
+            StringComparer.OrdinalIgnoreCase);
         _excludedProcesses = new HashSet<string>(
             rules.ExcludedProcesses.Select(NormalizeProcessName),
             StringComparer.OrdinalIgnoreCase);
@@ -66,20 +75,43 @@ public sealed class InstallerClassifier
         _offerPageContextRx = CompileAll(rules.OfferPageContextPatterns ?? []);
     }
 
-    public bool IsInstallerWindow(WindowCandidate window, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    private bool IsExcludedProcess(string proc, IReadOnlyCollection<string>? userExcludedProcesses)
     {
-        var proc = NormalizeProcessName(window.ProcessName);
         if (string.IsNullOrWhiteSpace(proc))
-            return false;
+            return true;
 
         if (_excludedProcesses.Contains(proc))
-            return false;
+            return true;
 
         if (userExcludedProcesses is not null &&
             userExcludedProcesses.Any(p => string.Equals(NormalizeProcessName(p), proc, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        return MatchAny(_excludedProcessRx, proc) is not null;
+    }
+
+    public WindowScanKind ClassifyWindow(WindowCandidate window, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    {
+        if (IsInstallerWindow(window, userExcludedProcesses))
+            return WindowScanKind.Installer;
+        if (IsEmbeddedUpdaterWindow(window, userExcludedProcesses))
+            return WindowScanKind.EmbeddedUpdater;
+        return WindowScanKind.None;
+    }
+
+    public bool IsEmbeddedUpdaterWindow(WindowCandidate window, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    {
+        var proc = NormalizeProcessName(window.ProcessName);
+        if (IsExcludedProcess(proc, userExcludedProcesses))
             return false;
 
-        if (MatchAny(_excludedProcessRx, proc) is not null)
+        return _embeddedUpdaterProcesses.Contains(proc);
+    }
+
+    public bool IsInstallerWindow(WindowCandidate window, IReadOnlyCollection<string>? userExcludedProcesses = null)
+    {
+        var proc = NormalizeProcessName(window.ProcessName);
+        if (IsExcludedProcess(proc, userExcludedProcesses))
             return false;
 
         var title = NormalizeText(window.Title);
@@ -97,6 +129,54 @@ public sealed class InstallerClassifier
             return titleMatch || procMatch;
 
         return titleMatch || procMatch;
+    }
+
+    /// <summary>
+    /// High-confidence offer check for windowless HTML/WebView2 text labels that may back a
+    /// CSS-hidden checkbox (<c>input[type=checkbox]{display:none}</c> + <c>&lt;label&gt;</c>).
+    /// Rejects bare brand names (such as a movie title or corner logo badge) and long paragraphs.
+    /// </summary>
+    public bool IsHighConfidenceHiddenOfferLabel(WindowCandidate window, string? text, out ClassificationResult decision)
+    {
+        var normalized = NormalizeText(text);
+        if (normalized.Length < 6 || normalized.Length > 260)
+        {
+            decision = NoAction("Text length outside checkbox label range");
+            return false;
+        }
+
+        var probe = new ControlCandidate(
+            "web:hidden-label",
+            ControlKind.CheckBox,
+            normalized,
+            IsChecked: true,
+            IsEnabled: true,
+            IsVisible: true,
+            Handle: 0,
+            ClassName: string.Empty,
+            SiblingTexts: [],
+            HasCheckedSiblingMatchingExpress: false);
+
+        decision = ClassifyControl(window, probe);
+        if (decision.Action != ControlAction.Uncheck)
+            return false;
+
+        if (decision.Source == RuleMatchSource.OfferPhrase)
+            return true;
+
+        if (decision.Source == RuleMatchSource.SecondaryBrand)
+        {
+            try
+            {
+                return HiddenOfferActionHintRx.IsMatch(normalized);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     public bool IsExpressRadioText(string text) =>

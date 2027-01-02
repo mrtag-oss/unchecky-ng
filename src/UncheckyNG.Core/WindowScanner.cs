@@ -13,7 +13,7 @@ namespace UncheckyNG.Core;
 /// </summary>
 public sealed class WindowScanner
 {
-    private enum TrackedControlMode { Win32, Uia, OwnerDraw, Win32Radio, UiaRadio }
+    private enum TrackedControlMode { Win32, Uia, OwnerDraw, Win32Radio, UiaRadio, WebVisual }
 
     private sealed record TrackedUncheckedControl(
         TrackedControlMode Mode,
@@ -21,7 +21,11 @@ public sealed class WindowScanner
         nint ControlHwnd,
         int ClickX,
         int ClickY,
-        string? UiaRuntimeId
+        string? UiaRuntimeId,
+        int StripX = 0,
+        int StripY = 0,
+        int StripW = 0,
+        int StripH = 0
     );
 
     private sealed record OfferButtonCandidate(
@@ -57,6 +61,7 @@ public sealed class WindowScanner
     private readonly HashSet<string> _warnedRecheckedControls = new(StringComparer.Ordinal);
     private readonly Dictionary<nint, long> _offerClickCooldown = [];
     private readonly Dictionary<nint, OfferWindowState> _offerWindowStates = [];
+    private readonly Dictionary<nint, long> _embeddedUpdaterLastScan = [];
     private readonly Lock _stateLock = new();
     private static readonly ConcurrentDictionary<int, (string Name, long TickMs)> ProcessNameCache = new();
 
@@ -73,6 +78,12 @@ public sealed class WindowScanner
     /// </summary>
     public int OfferClickCooldownMs { get; set; } = 700;
 
+    /// <summary>
+    /// Per-window UIA scan throttle for long-running apps in <see cref="RulesConfig.EmbeddedUpdaterProcesses"/>
+    /// (such as Zona) so scrolling their main UI never causes excessive UIA tree walks.
+    /// </summary>
+    public int EmbeddedUpdaterScanCooldownMs { get; set; } = 450;
+
     public void ResetSessionState()
     {
         lock (_stateLock)
@@ -84,6 +95,7 @@ public sealed class WindowScanner
             _warnedRecheckedControls.Clear();
             _offerClickCooldown.Clear();
             _offerWindowStates.Clear();
+            _embeddedUpdaterLastScan.Clear();
         }
     }
 
@@ -148,6 +160,10 @@ public sealed class WindowScanner
                 case TrackedControlMode.UiaRadio:
                     restoredOk = TrySelectUiaRadioTracked(target);
                     break;
+
+                case TrackedControlMode.WebVisual:
+                    restoredOk = TryRestoreWebVisualTracked(target);
+                    break;
             }
         }
         catch
@@ -193,10 +209,11 @@ public sealed class WindowScanner
                 GetClassNameSafe(hwnd),
                 GetWindowTextSafe(hwnd));
 
-            if (!_classifier.IsInstallerWindow(window, userExcludedProcesses))
+            var scanKind = _classifier.ClassifyWindow(window, userExcludedProcesses);
+            if (scanKind == WindowScanKind.None)
                 continue;
 
-            ScanMatchedWindow(window, dryRun, results);
+            ScanMatchedWindow(window, scanKind, dryRun, results);
         }
 
         // Prune tracking keys for closed windows so new windows with recycled HWNDs are fresh.
@@ -211,6 +228,8 @@ public sealed class WindowScanner
                 _offerClickCooldown.Remove(closedHwnd);
             foreach (var closedHwnd in _offerWindowStates.Keys.Where(h => !currentHwnds.Contains(h)).ToList())
                 _offerWindowStates.Remove(closedHwnd);
+            foreach (var closedHwnd in _embeddedUpdaterLastScan.Keys.Where(h => !currentHwnds.Contains(h)).ToList())
+                _embeddedUpdaterLastScan.Remove(closedHwnd);
         }
 
         return results;
@@ -242,20 +261,36 @@ public sealed class WindowScanner
             GetClassNameSafe(hwnd),
             GetWindowTextSafe(hwnd));
 
-        if (!_classifier.IsInstallerWindow(window, userExcludedProcesses))
+        var scanKind = _classifier.ClassifyWindow(window, userExcludedProcesses);
+        if (scanKind == WindowScanKind.None)
             return results;
 
         matchedInstaller = true;
-        ScanMatchedWindow(window, dryRun, results);
+        ScanMatchedWindow(window, scanKind, dryRun, results);
         return results;
     }
 
-    private void ScanMatchedWindow(WindowCandidate window, bool dryRun, List<ScanEvent> results)
+    private void ScanMatchedWindow(WindowCandidate window, WindowScanKind scanKind, bool dryRun, List<ScanEvent> results)
     {
+        var isEmbeddedUpdater = scanKind == WindowScanKind.EmbeddedUpdater;
+        if (isEmbeddedUpdater && !dryRun && EmbeddedUpdaterScanCooldownMs > 0)
+        {
+            var nowTick = Environment.TickCount64;
+            lock (_stateLock)
+            {
+                if (_embeddedUpdaterLastScan.TryGetValue(window.Handle, out var lastTick) &&
+                    (nowTick - lastTick) < EmbeddedUpdaterScanCooldownMs)
+                {
+                    return;
+                }
+                _embeddedUpdaterLastScan[window.Handle] = nowTick;
+            }
+        }
+
         var uipiBlocked = ProcessPrivilegeHelper.IsUipiBlocked(window.ProcessId);
 
         // Tier 1: Native Win32 buttons/checkboxes/radios (BM_GETCHECK / BM_CLICK).
-        var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates, win32Buttons, allChildren) =
+        var (handledWin32, unhandledWin32, customOwnerDrawnCheckBoxes, labelCandidates, win32Buttons, allChildren, handledOfferTexts) =
             ScanWin32Controls(window, dryRun, uipiBlocked, results);
 
         // Fast-path: when Tier 1 already handled native Win32 buttons and there are zero interactive/container/custom
@@ -265,7 +300,8 @@ public sealed class WindowScanner
         AutomationElement? rootUia;
         if (handledWin32.Count > 0 &&
             unhandledWin32.Count == 0 &&
-            customOwnerDrawnCheckBoxes.Count == 0)
+            customOwnerDrawnCheckBoxes.Count == 0 &&
+            !isEmbeddedUpdater)
         {
             handledByUia = [];
             uiaButtons = [];
@@ -275,7 +311,25 @@ public sealed class WindowScanner
         {
             // Tier 2: Windows UI Automation (WPF, Electron, WebView2, WinForms owner-drawn, MSAA/UIA).
             (handledByUia, uiaButtons, rootUia) =
-                ScanUiAutomationControls(window, dryRun, uipiBlocked, handledWin32, unhandledWin32, labelCandidates, results);
+                ScanUiAutomationControls(
+                    window,
+                    dryRun,
+                    uipiBlocked,
+                    includeButtons: !isEmbeddedUpdater,
+                    handledWin32,
+                    unhandledWin32,
+                    labelCandidates,
+                    handledOfferTexts,
+                    results);
+        }
+
+        // Tier 2b: CSS-hidden HTML/WebView2 checkboxes (e.g. input[type=checkbox]{display:none} + <label>
+        // with SVG/CSS checkmark in Zona's in-app "Зона рекомендует" WebView2 modal or modern web installers)
+        // and custom-painted canvases paired with native Static/Label captions.
+        var webHosts = CollectVisibleWebHosts(allChildren);
+        if (webHosts.Count > 0 || isEmbeddedUpdater)
+        {
+            ScanWebHiddenCheckBoxOffers(window, dryRun, uipiBlocked, webHosts, labelCandidates, rootUia, handledOfferTexts, results);
         }
 
         // Tier 3: Custom owner-drawn non-UIA checkboxes (e.g. Delphi TACLCheckBox in AIMP, TAxCheckBox, TRzCheckBox).
@@ -283,7 +337,11 @@ public sealed class WindowScanner
 
         // Tier 4: Standalone optional-offer interstitial pages (e.g. uTorrent/DotSetup, OpenCandy, IronSource:
         // McAfee WebAdvisor, Avast, CCleaner) with Skip All / Decline + Accept push buttons (and Back-navigation skip).
-        EvaluateOfferPageButtons(window, dryRun, uipiBlocked, win32Buttons, uiaButtons, labelCandidates, allChildren, rootUia, results);
+        // Disabled on EmbeddedUpdaterProcesses so we never click normal UI buttons inside a running media/utility app.
+        if (!isEmbeddedUpdater)
+        {
+            EvaluateOfferPageButtons(window, dryRun, uipiBlocked, win32Buttons, uiaButtons, labelCandidates, allChildren, rootUia, results);
+        }
     }
 
     private (
@@ -292,7 +350,8 @@ public sealed class WindowScanner
         List<nint> CustomCheckBoxes,
         List<AdjacentLabelCandidate> Labels,
         List<OfferButtonCandidate> Win32Buttons,
-        List<nint> AllChildren) ScanWin32Controls(
+        List<nint> AllChildren,
+        HashSet<string> HandledOfferTexts) ScanWin32Controls(
         WindowCandidate window,
         bool dryRun,
         bool uipiBlocked,
@@ -303,9 +362,10 @@ public sealed class WindowScanner
         var customCheckBoxes = new List<nint>();
         var labelCandidates = new List<AdjacentLabelCandidate>();
         var win32Buttons = new List<OfferButtonCandidate>();
+        var handledOfferTexts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var children = EnumerateChildWindows(window.Handle);
         if (children.Count == 0)
-            return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children);
+            return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children, handledOfferTexts);
 
         // Group sibling radio buttons by parent window handle.
         var byParent = new Dictionary<nint, List<(nint Hwnd, ControlKind Kind, string Text, bool Checked, bool Enabled, bool Visible, string ClassName)>>();
@@ -406,6 +466,8 @@ public sealed class WindowScanner
                 var sig = $"win32:{c.Kind}:{c.Hwnd}";
                 var normalizedText = InstallerClassifier.NormalizeText(c.Text);
                 var sessionKey = $"{window.Handle}:{window.ProcessId}:{sig}:{normalizedText}";
+                if (c.Kind == ControlKind.CheckBox && !string.IsNullOrWhiteSpace(normalizedText))
+                    handledOfferTexts.Add(normalizedText);
 
                 // If UncheckyNG previously unchecked this offer checkbox and it is currently unchecked,
                 // reset the re-check warning latch so a future re-check will warn again cleanly.
@@ -505,16 +567,18 @@ public sealed class WindowScanner
             }
         }
 
-        return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children);
+        return (handledHwnds, unhandledHwnds, customCheckBoxes, labelCandidates, win32Buttons, children, handledOfferTexts);
     }
 
     private (HashSet<nint> Handled, List<OfferButtonCandidate> UiaButtons, AutomationElement? Root) ScanUiAutomationControls(
         WindowCandidate window,
         bool dryRun,
         bool uipiBlocked,
+        bool includeButtons,
         HashSet<nint> handledWin32Hwnds,
         List<nint> unhandledChildHwnds,
         List<AdjacentLabelCandidate> labelCandidates,
+        HashSet<string> handledOfferTexts,
         List<ScanEvent> results)
     {
         var handledByUia = new HashSet<nint>();
@@ -525,10 +589,14 @@ public sealed class WindowScanner
         {
             LastScanDiagnostic = null;
             var candidateElements = new List<AutomationElement>();
-            var condition = new OrCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+            Condition condition = includeButtons
+                ? new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))
+                : new OrCondition(
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton));
 
             // Pass 1: UIA tree descendants (finds windowless WPF/Electron/WebView2 controls).
             var pass1Count = 0;
@@ -597,6 +665,9 @@ public sealed class WindowScanner
 
                         if (string.IsNullOrWhiteSpace(name) && hwndInt != 0 && labelCandidates.Count > 0)
                             name = FindAdjacentLabelText(hwndInt, labelCandidates);
+
+                        if (string.IsNullOrWhiteSpace(name))
+                            name = TryResolveUiaAdjacentLabel(el);
                     }
 
                     var enabled = el.Current.IsEnabled;
@@ -618,6 +689,7 @@ public sealed class WindowScanner
 
                         var isChecked = toggle.Current.ToggleState == ToggleState.On;
                         var normalizedName = InstallerClassifier.NormalizeText(name);
+                        handledOfferTexts.Add(normalizedName);
                         var sessionKey = $"{window.Handle}:{window.ProcessId}:uia:{runtimeId}:{normalizedName}";
 
                         if (!isChecked)
@@ -664,8 +736,7 @@ public sealed class WindowScanner
                         var applied = false;
                         if (!dryRun && decision.Action == ControlAction.Uncheck)
                         {
-                            toggle.Toggle();
-                            applied = toggle.Current.ToggleState == ToggleState.Off;
+                            applied = TryToggleUiaCheckBoxOff(el, toggle);
                             if (applied)
                             {
                                 TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
@@ -853,6 +924,539 @@ public sealed class WindowScanner
         }
 
         return (handledByUia, uiaButtons, root);
+    }
+
+    private void ScanWebHiddenCheckBoxOffers(
+        WindowCandidate window,
+        bool dryRun,
+        bool uipiBlocked,
+        List<nint> webHosts,
+        List<AdjacentLabelCandidate> labelCandidates,
+        AutomationElement? rootUia,
+        HashSet<string> handledOfferTexts,
+        List<ScanEvent> results)
+    {
+        const int maxTextElements = 350;
+        var matchedLabels = new List<(AutomationElement? El, string NormalizedText, ClassificationResult Decision, System.Windows.Rect Rect)>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddCandidate(AutomationElement? el, string? rawName, System.Windows.Rect rect)
+        {
+            if (string.IsNullOrWhiteSpace(rawName))
+                return;
+
+            var normalized = InstallerClassifier.NormalizeText(rawName);
+            if (handledOfferTexts.Contains(normalized))
+                return;
+
+            if (!_classifier.IsHighConfidenceHiddenOfferLabel(window, normalized, out var decision))
+                return;
+
+            if (rect.IsEmpty || rect.Width < 50 || rect.Height < 10 || rect.Height > 85)
+                return;
+
+            var dedupKey = $"{normalized}|{(int)rect.Left / 4}|{(int)rect.Top / 4}";
+            if (!seenKeys.Add(dedupKey))
+                return;
+
+            matchedLabels.Add((el, normalized, decision, rect));
+        }
+
+        try
+        {
+            var textCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
+            var containers = new List<AutomationElement>();
+            foreach (var webHwnd in webHosts)
+            {
+                try
+                {
+                    var webEl = AutomationElement.FromHandle(webHwnd);
+                    if (webEl is not null)
+                        containers.Add(webEl);
+                }
+                catch { }
+            }
+
+            if (containers.Count == 0)
+            {
+                var fallbackRoot = rootUia ?? AutomationElement.FromHandle(window.Handle);
+                if (fallbackRoot is not null)
+                    containers.Add(fallbackRoot);
+            }
+
+            var inspected = 0;
+
+            void CollectFromContainer(AutomationElement container)
+            {
+                var elements = container.FindAll(TreeScope.Descendants, textCond);
+                foreach (AutomationElement el in elements)
+                {
+                    if (++inspected > maxTextElements)
+                        break;
+                    try
+                    {
+                        if (!el.Current.IsEnabled || el.Current.IsOffscreen)
+                            continue;
+
+                        TryAddCandidate(el, el.Current.Name, el.Current.BoundingRectangle);
+                    }
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
+                }
+            }
+
+            foreach (var container in containers)
+            {
+                try { CollectFromContainer(container); }
+                catch { }
+            }
+
+            // If direct web-host container yielded zero inspected text nodes, fall back once to rootUia.
+            if (inspected == 0 && webHosts.Count > 0)
+            {
+                try
+                {
+                    var fallbackRoot = rootUia ?? AutomationElement.FromHandle(window.Handle);
+                    if (fallbackRoot is not null)
+                        CollectFromContainer(fallbackRoot);
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        // Also inspect native visible Static/Label child HWNDs (handles SWT/WinForms/Delphi painted
+        // checkboxes paired with native text labels, and works around UIA2 skipping child HWNDs in FindAll).
+        foreach (var lbl in labelCandidates)
+        {
+            var rect = new System.Windows.Rect(
+                lbl.Rect.Left,
+                lbl.Rect.Top,
+                Math.Max(0, lbl.Rect.Right - lbl.Rect.Left),
+                Math.Max(0, lbl.Rect.Bottom - lbl.Rect.Top));
+            TryAddCandidate(null, lbl.Text, rect);
+        }
+
+        // Fast-exit: zero PrintWindow / GDI allocations unless an actual high-confidence offer label is visible.
+        if (matchedLabels.Count == 0)
+            return;
+
+        var windowBuf = CustomCheckBoxInspector.CaptureWindowBuffer(window.Handle);
+        if (windowBuf is null)
+        {
+            if (uipiBlocked && !dryRun)
+            {
+                foreach (var (_, normalized, decision, _) in matchedLabels)
+                {
+                    var uipiKey = $"{window.Handle}:{window.ProcessId}:webvis:{normalized}";
+                    if (MarkUipiWarningIfNew(uipiKey))
+                        results.Add(CreateUipiBlockedEvent(window, normalized, decision));
+                }
+            }
+            return;
+        }
+
+        foreach (var (el, normalized, decision, rect) in matchedLabels)
+        {
+            var lineH = Math.Min((int)Math.Ceiling(rect.Height), 38);
+            var centerY = (int)Math.Round(rect.Top + (lineH / 2.0));
+            var stripH = Math.Clamp(lineH + 18, 28, 56);
+            var stripY = centerY - (stripH / 2);
+            var stripW = Math.Clamp((int)Math.Round(lineH * 2.6), 36, 64);
+
+            // Strip A: checkbox rendered immediately to the left of the Text run (most common in Chromium/Zona).
+            var stripAX = (int)Math.Floor(rect.Left) - stripW + 2;
+            var visual = CustomCheckBoxInspector.AnalyzeCapturedRegion(windowBuf, stripAX, stripY, stripW, stripH);
+            var usedStripX = stripAX;
+
+            // Strip B: checkbox rendered inside the left padding of a <label> element.
+            if (visual.State == VisualCheckState.Unknown)
+            {
+                var stripBX = (int)Math.Floor(rect.Left) - 4;
+                var insideVisual = CustomCheckBoxInspector.AnalyzeCapturedRegion(windowBuf, stripBX, stripY, stripW, stripH);
+                if (insideVisual.State != VisualCheckState.Unknown)
+                {
+                    visual = insideVisual;
+                    usedStripX = stripBX;
+                }
+            }
+
+            var sessionKey = $"{window.Handle}:{window.ProcessId}:webvis:{normalized}";
+            if (visual.State == VisualCheckState.Unchecked)
+            {
+                ClearRecheckWarning(sessionKey);
+                continue;
+            }
+
+            if (visual.State != VisualCheckState.Checked)
+                continue;
+
+            if (uipiBlocked && !dryRun)
+            {
+                if (MarkUipiWarningIfNew(sessionKey))
+                    results.Add(CreateUipiBlockedEvent(window, normalized, decision));
+                continue;
+            }
+
+            if (!MarkIfNew(sessionKey, dryRun))
+            {
+                if (!dryRun &&
+                    IsTrackedUncheckedOffer(sessionKey) &&
+                    MarkRecheckWarningIfNew(sessionKey))
+                {
+                    results.Add(CreateRecheckedWarningEvent(window, normalized, decision, sessionKey));
+                }
+                continue;
+            }
+
+            var applied = false;
+            if (!dryRun)
+            {
+                var targetHwnd = ResolveClickTargetHwnd(window.Handle, webHosts, visual.ClickX, visual.ClickY);
+                var fallbackLabelX = (int)Math.Floor(rect.Left) + Math.Min(24, Math.Max(8, (int)(rect.Width / 4)));
+                applied = TryClickWebVisualCheckBox(
+                    window.Handle,
+                    targetHwnd,
+                    el,
+                    visual.ClickX,
+                    visual.ClickY,
+                    usedStripX,
+                    stripY,
+                    stripW,
+                    stripH,
+                    fallbackLabelX,
+                    centerY,
+                    out var refreshedBuf);
+
+                if (refreshedBuf is not null)
+                    windowBuf = refreshedBuf;
+
+                if (applied)
+                {
+                    TrackUncheckedOffer(sessionKey, new TrackedUncheckedControl(
+                        TrackedControlMode.WebVisual,
+                        window.Handle,
+                        targetHwnd,
+                        visual.ClickX,
+                        visual.ClickY,
+                        null,
+                        usedStripX,
+                        stripY,
+                        stripW,
+                        stripH));
+                }
+            }
+
+            results.Add(new ScanEvent(
+                DateTimeOffset.Now,
+                window.ProcessName,
+                window.ProcessId,
+                window.Title,
+                normalized,
+                ControlAction.Uncheck,
+                applied,
+                dryRun,
+                $"{decision.Reason} [web visual]",
+                ControlKey: sessionKey));
+        }
+    }
+
+    private static bool TryToggleUiaCheckBoxOff(AutomationElement el, TogglePattern toggle)
+    {
+        try
+        {
+            if (toggle.Current.ToggleState == ToggleState.Off)
+                return true;
+
+            toggle.Toggle();
+            if (toggle.Current.ToggleState == ToggleState.Off)
+                return true;
+
+            // Chromium / WebView2 executes TogglePattern asynchronously in the renderer process.
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                Thread.Sleep(25);
+                if (toggle.Current.ToggleState == ToggleState.Off)
+                    return true;
+            }
+
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern invoke)
+            {
+                invoke.Invoke();
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    Thread.Sleep(25);
+                    if (toggle.Current.ToggleState == ToggleState.Off)
+                        return true;
+                }
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+        return false;
+    }
+
+    private static string TryResolveUiaAdjacentLabel(AutomationElement el)
+    {
+        try
+        {
+            var walker = TreeWalker.ControlViewWalker;
+            var elRect = el.Current.BoundingRectangle;
+
+            // 1. Check up to two immediately following siblings (e.g. <input type="checkbox"><span>Offer...</span>).
+            var sib = walker.GetNextSibling(el);
+            for (var step = 0; step < 2 && sib is not null; step++)
+            {
+                try
+                {
+                    var sibCt = sib.Current.ControlType;
+                    if (sibCt == ControlType.Text || sibCt == ControlType.Hyperlink ||
+                        sibCt == ControlType.Group || sibCt == ControlType.Custom)
+                    {
+                        var sibName = InstallerClassifier.NormalizeText(sib.Current.Name);
+                        if (sibName.Length is >= 2 and <= 260)
+                        {
+                            var sibRect = sib.Current.BoundingRectangle;
+                            if (elRect.IsEmpty || elRect.Height <= 2 || sibRect.IsEmpty ||
+                                Math.Abs(sibRect.Top - elRect.Top) <= Math.Max(elRect.Height, 40))
+                            {
+                                return sibName;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                sib = walker.GetNextSibling(sib);
+            }
+
+            // 2. Check a tight wrapper parent (e.g. <label><input type="checkbox">Offer...</label>).
+            var parent = walker.GetParent(el);
+            if (parent is not null)
+            {
+                var pRect = parent.Current.BoundingRectangle;
+                if (pRect.IsEmpty || pRect.Height <= 90)
+                {
+                    var parentName = InstallerClassifier.NormalizeText(parent.Current.Name);
+                    if (parentName.Length is >= 2 and <= 260)
+                        return parentName;
+
+                    // Collect direct Text children only if this wrapper owns a single checkbox.
+                    var sb = new StringBuilder(128);
+                    var cbCount = 0;
+                    var child = walker.GetFirstChild(parent);
+                    var seenChildren = 0;
+                    while (child is not null && ++seenChildren <= 8)
+                    {
+                        try
+                        {
+                            var cCt = child.Current.ControlType;
+                            if (cCt == ControlType.CheckBox || cCt == ControlType.RadioButton)
+                            {
+                                if (++cbCount > 1)
+                                    return string.Empty;
+                            }
+                            else if (cCt == ControlType.Text || cCt == ControlType.Hyperlink)
+                            {
+                                var part = InstallerClassifier.NormalizeText(child.Current.Name);
+                                if (!string.IsNullOrEmpty(part))
+                                {
+                                    if (sb.Length > 0) sb.Append(' ');
+                                    sb.Append(part);
+                                }
+                            }
+                        }
+                        catch { }
+                        child = walker.GetNextSibling(child);
+                    }
+
+                    var combined = sb.ToString().Trim();
+                    if (combined.Length is >= 2 and <= 260)
+                        return combined;
+                }
+            }
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    private static List<nint> CollectVisibleWebHosts(List<nint> allChildren)
+    {
+        var hosts = new List<nint>();
+        foreach (var child in allChildren)
+        {
+            if (IsWindowVisible(child) && IsEmbeddedWebHostClass(GetClassNameSafe(child)))
+                hosts.Add(child);
+        }
+        return hosts;
+    }
+
+    private static nint ResolveClickTargetHwnd(nint windowHwnd, List<nint> webHosts, int screenX, int screenY)
+    {
+        foreach (var webHwnd in webHosts)
+        {
+            if (GetWindowRect(webHwnd, out var rc) &&
+                screenX >= rc.Left && screenX < rc.Right &&
+                screenY >= rc.Top && screenY < rc.Bottom)
+            {
+                return webHwnd;
+            }
+        }
+
+        // Drill down through nested visible enabled child windows inside windowHwnd without crossing process boundaries.
+        var current = windowHwnd;
+        for (var depth = 0; depth < 8; depth++)
+        {
+            var pt = new POINT { X = screenX, Y = screenY };
+            if (!ScreenToClient(current, ref pt))
+                break;
+            var child = ChildWindowFromPointEx(current, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+            if (child == 0 || child == current)
+                break;
+            current = child;
+        }
+        return current;
+    }
+
+    private static bool TryInvokeWebLabelOrParent(AutomationElement? el)
+    {
+        if (el is null)
+            return false;
+
+        try
+        {
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var patObj) && patObj is InvokePattern invoke)
+            {
+                invoke.Invoke();
+                return true;
+            }
+
+            var parent = TreeWalker.ControlViewWalker.GetParent(el);
+            if (parent is not null)
+            {
+                var pRect = parent.Current.BoundingRectangle;
+                if (!pRect.IsEmpty && pRect.Height <= 72 &&
+                    parent.TryGetCurrentPattern(InvokePattern.Pattern, out var pObj) &&
+                    pObj is InvokePattern parentInvoke)
+                {
+                    parentInvoke.Invoke();
+                    return true;
+                }
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+        return false;
+    }
+
+    private static bool SendClientClickAtScreenPoint(nint targetHwnd, int screenX, int screenY)
+    {
+        if (targetHwnd == 0 || !IsWindowVisible(targetHwnd))
+            return false;
+
+        var pt = new POINT { X = screenX, Y = screenY };
+        if (!ScreenToClient(targetHwnd, ref pt))
+            return false;
+
+        var lParam = (nint)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+        PostMessageW(targetHwnd, WM_MOUSEMOVE, 0, lParam);
+        PostMessageW(targetHwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+        Thread.Sleep(15);
+        PostMessageW(targetHwnd, WM_LBUTTONUP, 0, lParam);
+        return true;
+    }
+
+    private static bool TryClickWebVisualCheckBox(
+        nint topLevelHwnd,
+        nint targetHwnd,
+        AutomationElement? labelEl,
+        int boxClickScreenX,
+        int boxClickScreenY,
+        int stripX,
+        int stripY,
+        int stripW,
+        int stripH,
+        int fallbackLabelScreenX,
+        int fallbackLabelScreenY,
+        out CapturedWindowBuffer? latestBuffer)
+    {
+        latestBuffer = null;
+
+        VisualCheckState Reverify(out CapturedWindowBuffer? buf)
+        {
+            buf = CustomCheckBoxInspector.CaptureWindowBuffer(topLevelHwnd);
+            if (buf is null)
+                return VisualCheckState.Unknown;
+            return CustomCheckBoxInspector.AnalyzeCapturedRegion(buf, stripX, stripY, stripW, stripH).State;
+        }
+
+        // Attempt 1: Official UIA InvokePattern on the <label> (or tight parent wrapper) — no mouse messages at all.
+        if (TryInvokeWebLabelOrParent(labelEl))
+        {
+            Thread.Sleep(65);
+            var afterInvoke = Reverify(out latestBuffer);
+            if (afterInvoke == VisualCheckState.Unchecked)
+                return true;
+            if (afterInvoke != VisualCheckState.Checked)
+                return false;
+        }
+
+        // Attempt 2: Direct client click centered on the detected checkbox square (no cursor jump, no focus theft).
+        if (SendClientClickAtScreenPoint(targetHwnd, boxClickScreenX, boxClickScreenY))
+        {
+            Thread.Sleep(65);
+            var afterBoxClick = Reverify(out latestBuffer);
+            if (afterBoxClick == VisualCheckState.Unchecked)
+                return true;
+            if (afterBoxClick != VisualCheckState.Checked)
+                return false;
+        }
+
+        // Attempt 3: Only if the box is still definitively Checked, click the label text itself
+        // (covers CSS ::before icons styled with pointer-events: none where only the label receives clicks).
+        if (fallbackLabelScreenX > 0 &&
+            (Math.Abs(fallbackLabelScreenX - boxClickScreenX) >= 8 || Math.Abs(fallbackLabelScreenY - boxClickScreenY) >= 8) &&
+            SendClientClickAtScreenPoint(targetHwnd, fallbackLabelScreenX, fallbackLabelScreenY))
+        {
+            Thread.Sleep(65);
+            var afterLabelClick = Reverify(out latestBuffer);
+            return afterLabelClick == VisualCheckState.Unchecked;
+        }
+
+        return false;
+    }
+
+    private static bool TryRestoreWebVisualTracked(TrackedUncheckedControl target)
+    {
+        if (target.WindowHwnd == 0 || !IsWindowVisible(target.WindowHwnd) || target.StripW < 14 || target.StripH < 14)
+            return false;
+
+        var buf = CustomCheckBoxInspector.CaptureWindowBuffer(target.WindowHwnd);
+        if (buf is null)
+            return false;
+
+        var visual = CustomCheckBoxInspector.AnalyzeCapturedRegion(buf, target.StripX, target.StripY, target.StripW, target.StripH);
+        if (visual.State == VisualCheckState.Unchecked)
+            return true;
+        if (visual.State != VisualCheckState.Checked)
+            return false;
+
+        var clickHwnd = target.ControlHwnd != 0 && IsWindowVisible(target.ControlHwnd)
+            ? target.ControlHwnd
+            : target.WindowHwnd;
+
+        return TryClickWebVisualCheckBox(
+            target.WindowHwnd,
+            clickHwnd,
+            labelEl: null,
+            visual.ClickX,
+            visual.ClickY,
+            target.StripX,
+            target.StripY,
+            target.StripW,
+            target.StripH,
+            fallbackLabelScreenX: 0,
+            fallbackLabelScreenY: 0,
+            out _);
     }
 
     private void ScanCustomOwnerDrawnCheckBoxes(
@@ -1632,8 +2236,7 @@ public sealed class WindowScanner
         if (toggle.Current.ToggleState == ToggleState.Off)
             return true;
 
-        toggle.Toggle();
-        return toggle.Current.ToggleState == ToggleState.Off;
+        return TryToggleUiaCheckBoxOff(el, toggle);
     }
 
     private static bool TrySelectUiaRadioTracked(TrackedUncheckedControl target)
@@ -1793,7 +2396,8 @@ public sealed class WindowScanner
 
     private static bool IsEmbeddedWebHostClass(string cls) =>
         string.Equals(cls, "Internet Explorer_Server", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(cls, "Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase);
+        string.Equals(cls, "Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(cls, "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase);
 
     private readonly record struct AdjacentLabelCandidate(nint Handle, RECT Rect, string Text);
 
@@ -1976,8 +2580,23 @@ public sealed class WindowScanner
         public int Left, Top, Right, Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X, Y;
+    }
+
+    private const uint CWP_SKIPINVISIBLE = 0x0001;
+    private const uint CWP_SKIPDISABLED = 0x0002;
+
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(nint hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern nint ChildWindowFromPointEx(nint hwndParent, POINT pt, uint uFlags);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hWnd);

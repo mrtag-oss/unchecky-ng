@@ -27,6 +27,8 @@ public sealed class MainForm : Form
     private bool _suppressBlockCheckEvent;
     private bool _suppressInitialShow;
     private bool _manualScanRunning;
+    private bool _togglingProtection;
+    private readonly Bitmap? _uacShieldIcon;
     private System.Windows.Forms.Timer? _trayReadyTimer;
     private int _trayReadyAttempts;
     private bool _trayShellSeen;
@@ -124,11 +126,15 @@ public sealed class MainForm : Form
         _engine = new WatchEngine(_scanner, _log, () => _settings, _blocker);
         _engine.EventDetected += OnScanEventDetected;
 
+        _uacShieldIcon = TrayIconFactory.TryCreateUacShieldBitmap();
+        if (_uacShieldIcon is not null)
+            TrackGdi(_uacShieldIcon);
+
         _trayMenu = new ContextMenuStrip();
         _trayOpenItem = new ToolStripMenuItem(_t.TrayOpen, null, (_, _) => ShowAndActivate());
-        _trayToggleItem = new ToolStripMenuItem(_settings.ProtectionEnabled ? _t.BtnPause : _t.BtnResume, null, (_, _) => ToggleProtection());
+        _trayToggleItem = new ToolStripMenuItem(_settings.ProtectionEnabled ? _t.BtnPause : _t.BtnResume, _uacShieldIcon, async (_, _) => await ToggleProtectionAsync());
         _trayCheckUpdatesItem = new ToolStripMenuItem(_t.TrayCheckUpdates, null, async (_, _) => await CheckForUpdatesManualAsync());
-        _trayRestartAdminItem = new ToolStripMenuItem(_t.TrayRestartAdmin, null, (_, _) => RestartAsAdministrator())
+        _trayRestartAdminItem = new ToolStripMenuItem(_t.TrayRestartAdmin, _uacShieldIcon, (_, _) => RestartAsAdministrator())
         {
             Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated
         };
@@ -238,7 +244,8 @@ public sealed class MainForm : Form
         };
 
         _btnToggle = CreateAutoButton(_t.BtnPause);
-        _btnToggle.Click += (_, _) => ToggleProtection();
+        ApplyUacShieldImage(_btnToggle);
+        _btnToggle.Click += async (_, _) => await ToggleProtectionAsync();
 
         _btnScanNow = CreateAutoButton(_t.BtnScanNow);
         _btnScanNow.Click += async (_, _) => await RunManualScanAsync();
@@ -251,6 +258,7 @@ public sealed class MainForm : Form
         };
 
         _btnRestartAdmin = CreateAutoButton(_t.BtnRestartAdmin);
+        ApplyUacShieldImage(_btnRestartAdmin);
         _btnRestartAdmin.Visible = !ProcessPrivilegeHelper.IsCurrentProcessElevated;
         _btnRestartAdmin.Click += (_, _) => RestartAsAdministrator();
 
@@ -597,11 +605,87 @@ public sealed class MainForm : Form
         return page;
     }
 
-    private void ToggleProtection()
+    private void ApplyUacShieldImage(Button btn)
     {
-        _settings.ProtectionEnabled = !_settings.ProtectionEnabled;
-        SettingsStore.Save(_settings);
-        UpdateStatusUi();
+        if (_uacShieldIcon is null)
+            return;
+        btn.Image = _uacShieldIcon;
+        btn.ImageAlign = ContentAlignment.MiddleLeft;
+        btn.TextImageRelation = TextImageRelation.ImageBeforeText;
+        btn.Padding = new Padding(6, 2, 8, 2);
+    }
+
+    private async Task ToggleProtectionAsync()
+    {
+        if (_togglingProtection || _allowExit || IsDisposed)
+            return;
+
+        _togglingProtection = true;
+        _btnToggle.Enabled = false;
+        _trayToggleItem.Enabled = false;
+        try
+        {
+            var resuming = !_settings.ProtectionEnabled;
+            var exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+
+            // When resuming from pause while currently non-elevated and Admin mode is enabled,
+            // confirm via UAC and relaunch directly as Administrator with protection active in a single prompt.
+            if (resuming && !ProcessPrivilegeHelper.IsCurrentProcessElevated && _settings.RunAsAdministrator)
+            {
+                var args = Visible
+                    ? $"--elevated-restart {UacConfirmationHelper.ResumeProtectionArg}"
+                    : $"--elevated-restart {UacConfirmationHelper.ResumeProtectionArg} --minimized";
+
+                var elevateRes = await Task.Run(() =>
+                    UacConfirmationHelper.TryLaunchElevatedProcess(exePath, args));
+
+                if (IsDisposed || _allowExit)
+                    return;
+
+                if (elevateRes.Status == UacConfirmationStatus.Confirmed)
+                {
+                    ExitApp();
+                    return;
+                }
+
+                if (elevateRes.Status == UacConfirmationStatus.Failed && !string.IsNullOrWhiteSpace(elevateRes.ErrorMessage))
+                    MessageBox.Show(this, elevateRes.ErrorMessage, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Require explicit Windows UAC confirmation both when pausing AND when resuming protection
+            // (delegates through Windows Desktop Shell COM when already elevated so Windows shows a real UAC dialog).
+            var uacRes = await Task.Run(() =>
+                UacConfirmationHelper.RequestUacConfirmation(exePath));
+
+            if (IsDisposed || _allowExit)
+                return;
+
+            if (uacRes.Status == UacConfirmationStatus.Confirmed)
+            {
+                _settings.ProtectionEnabled = resuming;
+                SettingsStore.Save(_settings);
+                UpdateStatusUi();
+            }
+            else if (uacRes.Status == UacConfirmationStatus.Failed && !string.IsNullOrWhiteSpace(uacRes.ErrorMessage))
+            {
+                MessageBox.Show(this, uacRes.ErrorMessage, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !_allowExit)
+                MessageBox.Show(this, ex.Message, _t.AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _togglingProtection = false;
+            if (!IsDisposed && !_allowExit)
+            {
+                _btnToggle.Enabled = true;
+                _trayToggleItem.Enabled = true;
+            }
+        }
     }
 
     private async Task RunManualScanAsync()
@@ -1737,6 +1821,14 @@ public sealed class MainForm : Form
             _trayIcon.Icon = null;
             icon?.Dispose();
             _trayIcon.Dispose();
+        }
+        catch { }
+        try
+        {
+            _trayToggleItem.Image = null;
+            _trayRestartAdminItem.Image = null;
+            if (_btnToggle is not null && !_btnToggle.IsDisposed) _btnToggle.Image = null;
+            if (_btnRestartAdmin is not null && !_btnRestartAdmin.IsDisposed) _btnRestartAdmin.Image = null;
         }
         catch { }
         try { _trayMenu.Dispose(); } catch { }

@@ -2,6 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace UncheckyNG.Core;
 
+public enum WindowScanKind
+{
+    None,
+    Installer,
+    EmbeddedUpdater
+}
+
 public enum ControlKind
 {
     Unknown,
@@ -164,6 +171,9 @@ public sealed class RulesConfig
 
     [JsonPropertyName("installerProcessPatterns")]
     public List<string> InstallerProcessPatterns { get; set; } = [];
+
+    [JsonPropertyName("embeddedUpdaterProcesses")]
+    public List<string> EmbeddedUpdaterProcesses { get; set; } = [];
 
     [JsonPropertyName("excludedProcesses")]
     public List<string> ExcludedProcesses { get; set; } = [];

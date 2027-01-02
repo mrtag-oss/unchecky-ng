@@ -9,7 +9,7 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 ## Features
 
 - **Zero DLL Injection & Zero Global Hooks**:
-  - Uses standard timeout-guarded **Win32 window messages** (`SendMessageTimeoutW`), **out-of-context WinEvents** (`SetWinEventHook` / `WINEVENT_OUTOFCONTEXT` for ~30–80 ms event-driven reaction), the official **Windows UI Automation API**, adjacent `Static`/`SysLink` label resolution (Zona, NSIS), and visual pixel inspection for custom owner-drawn checkboxes (including Delphi **`TACLCheckBox`** in the **AIMP** installer, `TAxCheckBox`, `TRzCheckBox`).
+  - Uses standard timeout-guarded **Win32 window messages** (`SendMessageTimeoutW`), **out-of-context WinEvents** (`SetWinEventHook` / `WINEVENT_OUTOFCONTEXT` for ~30–80 ms event-driven reaction), the official **Windows UI Automation API**, adjacent `Static`/`SysLink` and UIA sibling label resolution (Zona, NSIS, WebView2), and visual pixel inspection for custom owner-drawn checkboxes (Delphi **`TACLCheckBox`** in **AIMP**, `TAxCheckBox`, `TRzCheckBox`) as well as CSS-hidden HTML/WebView2 checkboxes (`input[type=checkbox]{display:none}` + `<label>` in in-app updaters such as **Zona**'s `"Зона рекомендует"` dialog).
 - **Smart Offer Removal, Standalone Offer Auto-Decline & Re-check Warnings**:
   - Automatically unchecks bundled adware/PUP checkboxes (toolbars, bundled antiviruses, browsers, homepage/search changes, telemetry — EN/RU/multilingual) and switches `Express / Typical` radio options to `Custom`.
   - Automatically clicks **`Skip All`** (preferred) or **`Decline`** on standalone optional-offer interstitial pages (such as uTorrent/DotSetup, OpenCandy, IronSource, and InstallCore screens offering McAfee WebAdvisor, Avast, CCleaner, etc.), reading both Win32 controls and embedded `WebBrowser` (`Internet Explorer_Server`) / `WebView2` documents via UIA `TextPattern`, and also skips past those offer screens when navigating **Back** to a previous wizard window (clicking `Back` when present, or re-skipping if revisited).
@@ -21,7 +21,7 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - **Automatic permanent removal** (enabled by default, toggleable in Settings & App Blocks + on-demand **Find and remove now** button): runs official Windows uninstallers silently, removes leftover installation folders (scheduling OS-locked files via `MoveFileEx` on reboot), cleans matching autostart `Run` keys and Desktop/Start Menu shortcuts, and deletes blocked `.exe` / `.msi` installers — hardened with strict protected-system-directory guards.
   - Includes a built-in cleaner for legacy Windows system locks (`DisallowRun`, `AppLocker\PublisherRules`, `Cert:\Disallowed`, `Zone.Identifier`).
 - **Configurable UAC Elevation (Admin by Default), Instant Tray/Shortcut Open & Reliable Autostart**:
-  - Requests Administrator privileges via Windows UAC **by default** when launched fresh (can be toggled on/off anytime in **Settings → Request Administrator privileges (UAC) by default**).
+  - Requests Administrator privileges via Windows UAC **by default** when launched fresh (can be toggled on/off anytime in **Settings → Request Administrator privileges (UAC) by default**), and requires **real Windows UAC confirmation** both when **pausing** and when **resuming** protection (delegating through standard Windows Desktop Shell COM when already running as Administrator, so protection cannot be silently or accidentally disabled).
   - Single left-click on the system tray icon or re-launching the Desktop/Start Menu shortcut immediately brings the existing window to the foreground with **zero UAC prompt**.
   - Logon autostart registers a UTF-16 Task Scheduler XML task (`HighestAvailable`, runs on AC and battery power, no 72-hour execution timeout, Explorer startup delay + `ChangeWindowMessageFilterEx` for `TaskbarCreated` tray reliability) when Admin mode is enabled (or standard `HKCU\Run` when disabled), keeping startup after reboot completely UAC-free.
 - **Optional `hosts` Adware CDN Blocking**:
@@ -64,7 +64,7 @@ Requires [.NET 10 SDK (Windows)](https://dotnet.microsoft.com/download/dotnet/10
 # Build the solution
 dotnet build UncheckyNG.slnx -c Release
 
-# Run the full test suite (36 tests: unit + live Win32 / UIA / TACLCheckBox / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover & junction guard / ActivityLog rotation / tray & shortcut activation / renamed .exe / 32-language locale)
+# Run the full test suite (38 tests: unit + live Win32 / UIA / TACLCheckBox / Zona in-app WebView2 hidden checkboxes / UAC pause & resume confirmation / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover & junction guard / ActivityLog rotation / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
 # Build the native Inno Setup 6 installer (requires Inno Setup 6: winget install JRSoftware.InnoSetup)
