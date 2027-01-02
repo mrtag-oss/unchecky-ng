@@ -1,0 +1,203 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="UncheckyNG"
+           Manufacturer="UncheckyNG"
+           Version="$(var.AppVersion).0"
+           UpgradeCode="8E9B7D4C-4B3A-4C91-9A77-2B6E4F1D8C10"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="UncheckyNG — Clean-room, injection-free installer offer guard"
+                        Manufacturer="UncheckyNG" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mrtag-oss/unchecky-ng" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/mrtag-oss/unchecky-ng/issues" />
+    <Property Id="ARPNOREPAIR" Value="yes" />
+
+    <!-- Standard Windows Installer FeatureTree UI (pure MSI, zero embedded C++ CA DLLs) -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtfPath)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch UncheckyNG" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchAppCA"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="UncheckyNG" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppProgramMenuDir" Name="UncheckyNG" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppPayloadComponents" Directory="INSTALLFOLDER">
+      <Component Id="CmpUncheckyNGExe" Bitness="always64">
+        <File Id="UncheckyNGExe" Source="$(var.PayloadDir)\UncheckyNG.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpUncheckyNGDll" Bitness="always64">
+        <File Source="$(var.PayloadDir)\UncheckyNG.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpUncheckyNGCoreDll" Bitness="always64">
+        <File Source="$(var.PayloadDir)\UncheckyNG.Core.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpDepsJson" Bitness="always64">
+        <File Source="$(var.PayloadDir)\UncheckyNG.deps.json" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpRuntimeConfig" Bitness="always64">
+        <File Source="$(var.PayloadDir)\UncheckyNG.runtimeconfig.json" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpRulesDefault" Bitness="always64">
+        <File Source="$(var.PayloadDir)\rules.default.json" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpLicense" Bitness="always64">
+        <File Source="$(var.PayloadDir)\LICENSE" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpReadmeEn" Bitness="always64">
+        <File Source="$(var.PayloadDir)\README.md" KeyPath="yes" />
+      </Component>
+      <Component Id="CmpReadmeRu" Bitness="always64">
+        <File Source="$(var.PayloadDir)\README.ru.md" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="CmpStartMenuShortcuts" Directory="AppProgramMenuDir" Guid="A91B4C12-90D5-47D8-B3F1-4D88A16E9E01" Bitness="always64">
+      <Shortcut Id="StartMenuAppShortcut"
+                Name="UncheckyNG"
+                Description="UncheckyNG — Installer Offer Guard"
+                Target="[INSTALLFOLDER]UncheckyNG.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <RemoveFolder Id="RemoveAppProgramMenuDir" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="Software\UncheckyNG" Name="StartMenuInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="CmpDesktopShortcut" Directory="DesktopFolder" Guid="B5C2E3F4-1122-4A99-8C33-7F10E9B4C202" Bitness="always64">
+      <Shortcut Id="DesktopAppShortcut"
+                Name="UncheckyNG"
+                Description="UncheckyNG — Installer Offer Guard"
+                Target="[INSTALLFOLDER]UncheckyNG.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <RegistryValue Root="HKLM" Key="Software\UncheckyNG" Name="DesktopShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="CmpAutostartMarker" Directory="INSTALLFOLDER" Guid="C7D4F5A6-3344-4B88-9D44-8A21FA05D303" Bitness="always64">
+      <RegistryValue Root="HKLM" Key="Software\UncheckyNG" Name="AutostartRequested" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="CmpHostsMarker" Directory="INSTALLFOLDER" Guid="D8E5A6B7-4455-4C77-AE55-9B320B16E404" Bitness="always64">
+      <RegistryValue Root="HKLM" Key="Software\UncheckyNG" Name="HostsBlockRequested" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="CmpCleanSysMarker" Directory="INSTALLFOLDER" Guid="E9F6B7C8-5566-4D66-BF66-AC431C27F505" Bitness="always64">
+      <RegistryValue Root="HKLM" Key="Software\UncheckyNG" Name="CleanSysBlocksRequested" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="MainFeature"
+             Title="UncheckyNG"
+             Description="Core UncheckyNG installer offer guard application and Start Menu shortcut (requires .NET 10 Desktop Runtime x64)."
+             Level="1"
+             AllowAbsent="no"
+             ConfigurableDirectory="INSTALLFOLDER">
+      <ComponentGroupRef Id="AppPayloadComponents" />
+      <ComponentRef Id="CmpStartMenuShortcuts" />
+
+      <Feature Id="DesktopShortcutFeature"
+               Title="Desktop Shortcut"
+               Description="Create a shortcut to UncheckyNG on the Desktop."
+               Level="1">
+        <ComponentRef Id="CmpDesktopShortcut" />
+      </Feature>
+
+      <Feature Id="AutostartFeature"
+               Title="Start with Windows"
+               Description="Register logon autostart task (Administrator, no UAC prompt)."
+               Level="1">
+        <ComponentRef Id="CmpAutostartMarker" />
+      </Feature>
+
+      <Feature Id="HostsBlockFeature"
+               Title="Hosts Adware CDN Block (37 domains)"
+               Description="Optional: add bounded adware/bundle CDN block section to Windows hosts file."
+               Level="2">
+        <ComponentRef Id="CmpHostsMarker" />
+      </Feature>
+
+      <Feature Id="CleanSysBlocksFeature"
+               Title="Remove Legacy System Blocks (Yandex / MAX)"
+               Description="Optional: clean legacy DisallowRun, AppLocker, and certificate blocks for Yandex / MAX."
+               Level="2">
+        <ComponentRef Id="CmpCleanSysMarker" />
+      </Feature>
+    </Feature>
+
+    <!-- Configure/clean autostart, hosts, and legacy blocks via UncheckyNG.exe CLI -->
+    <CustomAction Id="EnableAutostartCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand="--autostart-enable --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="ApplyHostsCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand="--hosts-apply --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="CleanSysBlocksCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand="--remove-system-blocks --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="DisableAutostartCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand="--autostart-disable --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="RemoveHostsCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand="--hosts-remove --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="LaunchAppCA"
+                  FileRef="UncheckyNGExe"
+                  ExeCommand=""
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="EnableAutostartCA" After="InstallFiles" Condition="&amp;AutostartFeature=3" />
+      <Custom Action="ApplyHostsCA" After="EnableAutostartCA" Condition="&amp;HostsBlockFeature=3" />
+      <Custom Action="CleanSysBlocksCA" After="ApplyHostsCA" Condition="&amp;CleanSysBlocksFeature=3" />
+      <Custom Action="DisableAutostartCA" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveHostsCA" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+  </Package>
+</Wix>

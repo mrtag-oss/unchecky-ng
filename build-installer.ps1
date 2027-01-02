@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '1.0.9',
+    [string]$Version = '1.0.10',
     [switch]$SelfContained,
     [switch]$NoRestore,
     [switch]$PublishOnly,
@@ -30,6 +30,7 @@ if ($NoRestore) { $extraArgs += '--no-restore' }
 
 $payloadDir = Join-Path $root 'obj\installer-payload'
 $releaseDir = Join-Path $root 'release'
+$wixObjDir  = Join-Path $root 'obj\wix'
 $scFlag = if ($SelfContained) { 'true' } else { 'false' }
 
 function Find-SignTool {
@@ -91,12 +92,14 @@ if (-not $SkipPublish) {
         '-p:PublishSingleFile=false',
         '-p:DebugType=none',
         '-p:DebugSymbols=false',
+        "-p:Version=$Version",
         '-m:1', '-nr:false',
         '-o', $payloadDir
     ) + $extraArgs
     & dotnet @appArgs
     if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNG.App (exit $LASTEXITCODE)" }
 
+    Get-ChildItem $payloadDir -Filter '*.pdb' -ErrorAction SilentlyContinue | Remove-Item -Force
     Copy-Item -Force (Join-Path $root 'rules.default.json') (Join-Path $payloadDir 'rules.default.json')
     Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $payloadDir 'README.md')
     Copy-Item -Force (Join-Path $root 'README.ru.md') (Join-Path $payloadDir 'README.ru.md')
@@ -116,33 +119,36 @@ if ($PublishOnly) {
     exit 0
 }
 
-Write-Host "=== 2/2 Compiling native Inno Setup 6 installer (release\UncheckyNG_Setup.exe) ==="
+Write-Host "=== 2/2 Compiling native Windows Installer MSI (release\UncheckyNG_Setup.msi) ==="
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+New-Item -ItemType Directory -Force -Path $wixObjDir | Out-Null
 
-$isccCandidates = @(
-    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
-    'C:\Program Files\Inno Setup 6\ISCC.exe',
-    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
-)
-$iscc = $isccCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-if (-not $iscc) {
-    $cmd = Get-Command iscc -ErrorAction SilentlyContinue
-    if ($cmd) { $iscc = $cmd.Source }
+$wixCmd = Get-Command wix -ErrorAction SilentlyContinue
+if (-not $wixCmd) {
+    throw "WiX Toolset v5 CLI (wix) was not found. Install it via: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2"
 }
 
-if (-not $iscc) {
-    throw "Inno Setup 6 (ISCC.exe) was not found. Install it via 'winget install JRSoftware.InnoSetup' (see installer/UncheckyNG.iss)."
-}
+$wxsPath    = Join-Path $root 'installer\UncheckyNG.wxs'
+$iconPath   = Join-Path $root 'src\UncheckyNG.App\Assets\uncheckyng.ico'
+$licenseRtf = Join-Path $root 'installer\License.rtf'
+$setupMsi   = Join-Path $releaseDir 'UncheckyNG_Setup.msi'
 
-$issPath = Join-Path $root 'installer\UncheckyNG.iss'
-& $iscc "/DMyAppVersion=$Version" $issPath
-if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed (exit $LASTEXITCODE)" }
+& wix build $wxsPath `
+    -arch x64 `
+    -ext WixToolset.UI.wixext `
+    -pdbtype none `
+    -d "AppVersion=$Version" `
+    -d "PayloadDir=$payloadDir" `
+    -d "IconPath=$iconPath" `
+    -d "LicenseRtfPath=$licenseRtf" `
+    -intermediatefolder $wixObjDir `
+    -o $setupMsi
+if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE)" }
 
-$setupExe = Join-Path $releaseDir 'UncheckyNG_Setup.exe'
-Invoke-LocalCodeSign @($setupExe)
+Invoke-LocalCodeSign @($setupMsi)
 
-$fi = Get-Item $setupExe
-$hash = (Get-FileHash $setupExe -Algorithm SHA256).Hash
+$fi = Get-Item $setupMsi
+$hash = (Get-FileHash $setupMsi -Algorithm SHA256).Hash
 Write-Host ""
 Write-Host "Installer ready:"
 Write-Host "  Path:   $($fi.FullName)"

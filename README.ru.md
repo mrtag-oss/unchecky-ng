@@ -27,19 +27,19 @@ Clean-room защита установщиков Windows без DLL-инъекц
 - **Опциональная блокировка `hosts`**:
   - Блок `# unchecky_ng_begin` ... `# unchecky_ng_end` (37 рекламных/бандл-CDN доменов) с автоматической резервной копией `hosts.unchecky_ng.bak` и безопасной записью на месте.
 - **Полная локализация на все 32 языка из оригинального Unchecky**:
-  - Встроенные переводы на все **32** языка оригинала (`Русский`, `English`, `Українська`, `Deutsch`, `Français`, `Español`, `Italiano`, `Português (Brasil/Portugal)`, `Polski`, `Nederlands`, `Čeština`, `Dansk`, `Svenska`, `Norsk bokmål`, `Suomi`, `Magyar`, `Română`, `Hrvatski`, `Català`, `Български`, `Eesti`, `Lietuvių`, `Ελληνικά`, `Türkçe`, `עברית` с поддержкой RTL, `Bahasa Indonesia`, `Tiếng Việt`, `日本語`, `한국어`, `简体中文`, `繁體中文`) с автоопределением языка Windows, мгновенным переключением на лету, мультиязычными правилами установщиков и 23 языками в установщике Inno Setup.
+  - Встроенные переводы на все **32** языка оригинала (`Русский`, `English`, `Українська`, `Deutsch`, `Français`, `Español`, `Italiano`, `Português (Brasil/Portugal)`, `Polski`, `Nederlands`, `Čeština`, `Dansk`, `Svenska`, `Norsk bokmål`, `Suomi`, `Magyar`, `Română`, `Hrvatski`, `Català`, `Български`, `Eesti`, `Lietuvių`, `Ελληνικά`, `Türkçe`, `עברית` с поддержкой RTL, `Bahasa Indonesia`, `Tiếng Việt`, `日本語`, `한국어`, `简体中文`, `繁體中文`) с автоопределением языка Windows, мгновенным переключением на лету и мультиязычными правилами установщиков.
 - **Автопроверка обновлений с автоскачиванием и проверкой SHA-256**:
-  - При запуске (отключается в «Настройках») или по кнопке «Проверить обновления» (в «Настройках» и меню трея) проверяет последний релиз на GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`), уведомляет в трее при выходе новой версии, скачивает `UncheckyNG_Setup.exe` и обязательно сверяет его **SHA-256** с файлом `SHA256SUMS.txt` из того же релиза перед запуском установщика (при несовпадении файл сразу удаляется).
-- **Стандартный нативный установщик Inno Setup 6 с автопроверкой и загрузкой `.NET 10 Runtime`**:
-  - `UncheckyNG_Setup.exe` собран как стандартный нативный Win32-установщик **Inno Setup 6** (запускается на чистой Windows 10/11 без `.NET 10`, автоматически проверяет наличие **Microsoft .NET 10 Desktop Runtime (x64)** и при необходимости скачивает/устанавливает его с официального сервера Microsoft; поддерживает тихий режим `/VERYSILENT` и штатное удаление Windows).
+  - При запуске (отключается в «Настройках») или по кнопке «Проверить обновления» (в «Настройках» и меню трея) проверяет последний релиз на GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`), уведомляет в трее при выходе новой версии, скачивает `UncheckyNG_Setup.msi` (или legacy `.exe`) и обязательно сверяет его **SHA-256** с файлом `SHA256SUMS.txt` из того же релиза перед запуском установщика (при несовпадении файл сразу удаляется).
+- **Чистый нативный Windows Installer MSI (WiX Toolset v5)**:
+  - `UncheckyNG_Setup.msi` собран как чистый 64-битный пакет Windows Installer `.msi` на **WiX Toolset v5** (без встроенных C++ DLL, без неподписанных `.exe`-обёрток с `overlay`, **`0/63` на VirusTotal**, поддерживает мастер выбора компонентов, обновление поверх установленной версии, тихий режим `/qn` и штатное удаление Windows).
 
 ---
 
 ## Скачать
 
-Готовый установщик **`UncheckyNG_Setup.exe`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
+Готовый установщик **`UncheckyNG_Setup.msi`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
-Требуется Windows 10/11 (x64). Если [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) не установлен, установщик автоматически скачает, проверит подпись и установит его с официального сервера Microsoft.
+Требуется Windows 10/11 (x64) и [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) (если среда не установлена, при первом запуске Windows сама предложит официальную ссылку Microsoft на загрузку).
 
 ---
 
@@ -47,11 +47,11 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 - `src/UncheckyNG.Core` — движок сканирования (`WindowScanner`, `InstallerClassifier`, `CustomCheckBoxInspector`, `WinEventTrigger`), блокировщик и автоудаление ПО (`ProcessBlocker`, `BlockedAppRemover`, `BinaryMetadataInspector`, `SystemBlockCleaner`), модуль обновлений (`UpdateChecker`), менеджеры `hosts`, правил и автозапуска (`HostsManager`, `RulesStore`, `StartupManager`).
 - `src/UncheckyNG.App` — GUI в системном трее (`MainForm`, `UpdateDialog`, `OfferWarningForm`, `Localization`, 32 встроенных языковых файла `Locales/*.json`) и CLI-режимы.
-- `installer/UncheckyNG.iss` — скрипт нативного Win32-установщика **Inno Setup 6** (23 языка мастера установки + автоопределение всех 32 языков приложения, автопроверка и загрузка `.NET 10 Desktop Runtime` x64, штатное удаление).
+- `installer/UncheckyNG.wxs` — скрипт чистого нативного Windows Installer `.msi` (**WiX Toolset v5**: установка/обновление x64, выбор компонентов для ярлыка/автозапуска/`hosts`/очистки старых системных блокировок, штатное удаление, без C++ Custom Action DLL).
 - `.github/workflows/release.yml` — GitHub Actions пайплайн сборки, тестов, подписи через SignPath Foundation и публикации релизов по тегам `v*`.
 - `src/UncheckyNG.Setup` — библиотека установки и тестовый модуль (`SetupEngine`).
 - `src/UncheckyNG.Tests` — автоматические unit- и живые e2e-тесты (Win32, UIA, Delphi `TACLCheckBox`, переименованный `.exe`, локализация, XML Планировщика).
-- `build-installer.ps1` — скрипт сборки однофайлового установщика `release\UncheckyNG_Setup.exe`.
+- `build-installer.ps1` — скрипт сборки нативного установщика `release\UncheckyNG_Setup.msi`.
 - `rules.default.json` — эталонная копия встроенных правил.
 
 ---
@@ -67,13 +67,12 @@ dotnet build UncheckyNG.slnx -c Release
 # Запуск всех тестов (38 тестов: unit + live Win32 / UIA / TACLCheckBox / встроенный апдейтер Zona и скрытые WebView2-чекбоксы / подтверждение UAC для паузы и возобновления / автопропуск офферов вперёд и назад / WinEventTrigger / UAC-переключатель / UpdateChecker SHA-256 / BlockedAppRemover и защита junction / ротация ActivityLog / открытие из трея и ярлыка / renamed .exe / 32 языка)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
-# Сборка нативного установщика Inno Setup 6 (требуется Inno Setup 6: winget install JRSoftware.InnoSetup)
+# Сборка нативного Windows Installer MSI (требуется WiX Toolset v5: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
 
-# Тихая установка / удаление (Inno Setup)
-.\release\UncheckyNG_Setup.exe /VERYSILENT /NORESTART
-.\release\UncheckyNG_Setup.exe /VERYSILENT /DIR="C:\Program Files\UncheckyNG" /TASKS="desktopicon,autostart,hostsblock"
-"C:\Program Files\UncheckyNG\unins000.exe" /VERYSILENT /NORESTART
+# Тихая установка / удаление (Windows Installer MSI)
+msiexec /i .\release\UncheckyNG_Setup.msi /qn /norestart
+msiexec /x .\release\UncheckyNG_Setup.msi /qn /norestart
 
 # Запуск GUI из исходников
 dotnet run --project src\UncheckyNG.App -c Release

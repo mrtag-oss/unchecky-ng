@@ -62,7 +62,8 @@ public static class UpdateChecker
     public const string RepoName = "unchecky-ng";
     public const string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
     public const string ReleasesPageUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases";
-    public const string DefaultInstallerAssetName = "UncheckyNG_Setup.exe";
+    public const string DefaultInstallerAssetName = "UncheckyNG_Setup.msi";
+    public const string LegacyInstallerAssetName = "UncheckyNG_Setup.exe";
     public const string DefaultChecksumsAssetName = "SHA256SUMS.txt";
 
     private const long MaxChecksumsFileBytes = 64 * 1024;
@@ -201,8 +202,11 @@ public static class UpdateChecker
             var releasePageUrl = IsTrustedReleasePageUrl(htmlUrl) ? htmlUrl! : ReleasesPageUrl;
             var releaseNotes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? string.Empty : string.Empty;
 
+            string? installerName = null;
             string? installerUrl = null;
             long installerSize = 0;
+            string? legacyInstallerUrl = null;
+            long legacyInstallerSize = 0;
             string? checksumsUrl = null;
 
             if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
@@ -219,8 +223,15 @@ public static class UpdateChecker
                     if (string.Equals(name, DefaultInstallerAssetName, StringComparison.OrdinalIgnoreCase) &&
                         IsTrustedAssetUrl(downloadUrl))
                     {
+                        installerName = DefaultInstallerAssetName;
                         installerUrl = downloadUrl;
                         installerSize = size;
+                    }
+                    else if (string.Equals(name, LegacyInstallerAssetName, StringComparison.OrdinalIgnoreCase) &&
+                             IsTrustedAssetUrl(downloadUrl))
+                    {
+                        legacyInstallerUrl = downloadUrl;
+                        legacyInstallerSize = size;
                     }
                     else if (string.Equals(name, DefaultChecksumsAssetName, StringComparison.OrdinalIgnoreCase) &&
                              IsTrustedAssetUrl(downloadUrl))
@@ -230,6 +241,13 @@ public static class UpdateChecker
                 }
             }
 
+            if (installerUrl is null && legacyInstallerUrl is not null)
+            {
+                installerName = LegacyInstallerAssetName;
+                installerUrl = legacyInstallerUrl;
+                installerSize = legacyInstallerSize;
+            }
+
             var normCurrent = NormalizeVersion(currentVersion);
             var info = new UpdateReleaseInfo(
                 TagName: tagName,
@@ -237,7 +255,7 @@ public static class UpdateChecker
                 CurrentVersion: normCurrent,
                 IsUpdateAvailable: IsNewerVersion(normCurrent, latestVersion),
                 ReleasePageUrl: releasePageUrl,
-                InstallerFileName: DefaultInstallerAssetName,
+                InstallerFileName: installerName ?? DefaultInstallerAssetName,
                 InstallerDownloadUrl: installerUrl,
                 InstallerSizeBytes: installerSize,
                 ChecksumsDownloadUrl: checksumsUrl,
@@ -357,9 +375,9 @@ public static class UpdateChecker
     }
 
     /// <summary>
-    /// Downloads SHA256SUMS.txt and UncheckyNG_Setup.exe from official GitHub Release assets,
-    /// verifies the installer's SHA-256 hash before committing the file, and deletes any
-    /// unverified/corrupted download immediately on mismatch.
+    /// Downloads SHA256SUMS.txt and the release installer (UncheckyNG_Setup.msi, or legacy UncheckyNG_Setup.exe)
+    /// from official GitHub Release assets, verifies the installer's SHA-256 hash before committing the file,
+    /// and deletes any unverified/corrupted download immediately on mismatch.
     /// </summary>
     public static async Task<UpdateDownloadResult> DownloadAndVerifyUpdateAsync(
         UpdateReleaseInfo release,
@@ -372,7 +390,7 @@ public static class UpdateChecker
         {
             return new UpdateDownloadResult(
                 false, null, null, null, false,
-                "Official installer download URL (UncheckyNG_Setup.exe) was not found in this GitHub Release.");
+                $"Official installer download URL ({DefaultInstallerAssetName}) was not found in this GitHub Release.");
         }
 
         if (string.IsNullOrWhiteSpace(release.ChecksumsDownloadUrl) || !IsTrustedAssetUrl(release.ChecksumsDownloadUrl))
@@ -387,7 +405,10 @@ public static class UpdateChecker
         Directory.CreateDirectory(outDir);
 
         var safeTag = SanitizeTagForFileName(release.TagName);
-        var finalPath = Path.Combine(outDir, $"UncheckyNG_Setup_{safeTag}.exe");
+        var ext = string.Equals(Path.GetExtension(release.InstallerFileName), ".msi", StringComparison.OrdinalIgnoreCase)
+            ? ".msi"
+            : ".exe";
+        var finalPath = Path.Combine(outDir, $"UncheckyNG_Setup_{safeTag}{ext}");
         var partPath = finalPath + ".part";
 
         try

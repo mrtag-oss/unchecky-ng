@@ -1394,7 +1394,7 @@ internal static class Program
             }
         });
 
-        Test("UAC elevation defaults to Administrator, respects in-app toggle, and Inno postinstall uses runascurrentuser", () =>
+        Test("UAC elevation defaults to Administrator, respects in-app toggle, and WiX MSI installer stays pure", () =>
         {
             var repoRoot = FindRepoRoot();
             AssertTrue(!string.IsNullOrEmpty(repoRoot), "Located repository root");
@@ -1426,20 +1426,17 @@ internal static class Program
             var exeText = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(builtAppExe));
             AssertTrue(exeText.Contains("level=\"asInvoker\"", StringComparison.Ordinal), "Built UncheckyNG.exe embeds asInvoker manifest");
 
-            var issPath = Path.Combine(repoRoot!, "installer", "UncheckyNG.iss");
-            AssertTrue(File.Exists(issPath), "installer/UncheckyNG.iss exists");
-            var issText = File.ReadAllText(issPath);
-            AssertTrue(issText.Contains("DirExistsWarning=no", StringComparison.OrdinalIgnoreCase), "Inno Setup disables redundant Folder Exists prompt on upgrades");
-            AssertTrue(issText.Contains("DisableDirPage=auto", StringComparison.OrdinalIgnoreCase), "Inno Setup skips redundant destination page on upgrades");
-            var postInstallLines = File.ReadAllLines(issPath)
-                .Where(l => l.Contains("postinstall", StringComparison.OrdinalIgnoreCase) && !l.TrimStart().StartsWith(';'))
-                .ToList();
-            AssertTrue(postInstallLines.Count > 0, "Inno Setup script has postinstall launch entry");
-            foreach (var line in postInstallLines)
-                AssertTrue(line.Contains("runascurrentuser", StringComparison.OrdinalIgnoreCase), $"Inno postinstall entry must include runascurrentuser to launch elevated after install: {line}");
+            var wxsPath = Path.Combine(repoRoot!, "installer", "UncheckyNG.wxs");
+            AssertTrue(File.Exists(wxsPath), "installer/UncheckyNG.wxs exists");
+            var wxsText = File.ReadAllText(wxsPath);
+            AssertTrue(wxsText.Contains("Scope=\"perMachine\"", StringComparison.Ordinal), "MSI installer uses perMachine scope");
+            AssertTrue(wxsText.Contains("AllowSameVersionUpgrades=\"yes\"", StringComparison.Ordinal), "MSI installer supports clean upgrades");
+            AssertTrue(wxsText.Contains("WixUI_FeatureTree", StringComparison.Ordinal), "MSI installer uses standard WixUI_FeatureTree");
+            AssertTrue(wxsText.Contains("Id=\"LaunchAppCA\"", StringComparison.Ordinal), "MSI installer provides Finish-screen launch action");
+            AssertFalse(wxsText.Contains("WixToolset.Util", StringComparison.OrdinalIgnoreCase), "MSI stays pure without native C++ custom-action DLLs");
         });
 
-        Test("UpdateChecker parses GitHub Releases JSON, validates trusted URLs, verifies SHA-256, and rejects tampered downloads", () =>
+        Test("UpdateChecker parses GitHub Releases JSON (MSI preferred + legacy EXE fallback), validates URLs, verifies SHA-256, and rejects tampering", () =>
         {
             AssertTrue(UpdateChecker.TryParseVersion("v1.0.3", out var v103), "Parse v1.0.3");
             AssertTrue(UpdateChecker.TryParseVersion("1.0.2+abc123", out var v102), "Parse 1.0.2+abc123");
@@ -1448,57 +1445,78 @@ internal static class Program
             AssertFalse(UpdateChecker.IsNewerVersion(v102, v102Full), "1.0.2 == 1.0.2.0");
             AssertFalse(UpdateChecker.IsNewerVersion(v103, v102), "1.0.2 is not newer than 1.0.3");
 
-            AssertTrue(UpdateChecker.IsTrustedAssetUrl("https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNG_Setup.exe"), "Official GitHub asset HTTPS URL allowed");
-            AssertFalse(UpdateChecker.IsTrustedAssetUrl("http://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNG_Setup.exe"), "Plain HTTP asset URL rejected");
-            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://github.com/attacker/unchecky-ng/releases/download/v1.0.3/UncheckyNG_Setup.exe"), "Foreign repo URL rejected");
-            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://evil.example/UncheckyNG_Setup.exe"), "Untrusted host rejected");
+            AssertTrue(UpdateChecker.IsTrustedAssetUrl("https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.10/UncheckyNG_Setup.msi"), "Official GitHub MSI asset HTTPS URL allowed");
+            AssertTrue(UpdateChecker.IsTrustedAssetUrl("https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNG_Setup.exe"), "Official GitHub EXE asset HTTPS URL allowed");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("http://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.10/UncheckyNG_Setup.msi"), "Plain HTTP asset URL rejected");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://github.com/attacker/unchecky-ng/releases/download/v1.0.10/UncheckyNG_Setup.msi"), "Foreign repo URL rejected");
+            AssertFalse(UpdateChecker.IsTrustedAssetUrl("https://evil.example/UncheckyNG_Setup.msi"), "Untrusted host rejected");
 
-            var samplePayload = System.Text.Encoding.UTF8.GetBytes("MZ_FAKE_INNO_SETUP_BINARY_PAYLOAD_1234567890");
+            var samplePayload = System.Text.Encoding.UTF8.GetBytes("D0CF11E0_FAKE_MSI_INSTALLER_PAYLOAD_1234567890");
             var sampleSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(samplePayload));
             var sampleShaLower = sampleSha.ToLowerInvariant();
 
-            AssertTrue(UpdateChecker.TryParseExpectedSha256($"\uFEFF{sampleShaLower}  UncheckyNG_Setup.exe\r\n", "UncheckyNG_Setup.exe", out var parsedSha), "Parse standard two-space SHA256SUMS.txt with BOM");
+            AssertTrue(UpdateChecker.TryParseExpectedSha256($"\uFEFF{sampleShaLower}  UncheckyNG_Setup.msi\r\n", "UncheckyNG_Setup.msi", out var parsedSha), "Parse standard two-space SHA256SUMS.txt with BOM");
             AssertEq(sampleSha, parsedSha, "Parsed SHA-256 normalized to uppercase");
-            AssertTrue(UpdateChecker.TryParseExpectedSha256($"{sampleSha} *release/UncheckyNG_Setup.exe", "UncheckyNG_Setup.exe", out var parsedBinarySha), "Parse binary-mode *path SHA256SUMS.txt");
+            AssertTrue(UpdateChecker.TryParseExpectedSha256($"{sampleSha} *release/UncheckyNG_Setup.msi", "UncheckyNG_Setup.msi", out var parsedBinarySha), "Parse binary-mode *path SHA256SUMS.txt");
             AssertEq(sampleSha, parsedBinarySha, "Binary-mode SHA-256 matches");
-            AssertFalse(UpdateChecker.TryParseExpectedSha256("deadbeef  UncheckyNG_Setup.exe", "UncheckyNG_Setup.exe", out _), "Short invalid hash rejected");
+            AssertFalse(UpdateChecker.TryParseExpectedSha256("deadbeef  UncheckyNG_Setup.msi", "UncheckyNG_Setup.msi", out _), "Short invalid hash rejected");
 
-            var installerUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/UncheckyNG_Setup.exe";
-            var checksumsUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.3/SHA256SUMS.txt";
+            var msiUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.10/UncheckyNG_Setup.msi";
+            var legacyExeUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.10/UncheckyNG_Setup.exe";
+            var checksumsUrl = "https://github.com/mrtag-oss/unchecky-ng/releases/download/v1.0.10/SHA256SUMS.txt";
             var releaseJson = $$"""
             {
-              "tag_name": "v1.0.3",
+              "tag_name": "v1.0.10",
               "draft": false,
               "prerelease": false,
-              "html_url": "https://github.com/mrtag-oss/unchecky-ng/releases/tag/v1.0.3",
-              "body": "Speedup + UAC + auto-updater",
+              "html_url": "https://github.com/mrtag-oss/unchecky-ng/releases/tag/v1.0.10",
+              "body": "Native MSI installer",
               "assets": [
-                { "name": "UncheckyNG_Setup.exe", "size": {{samplePayload.Length}}, "browser_download_url": "{{installerUrl}}" },
+                { "name": "UncheckyNG_Setup.exe", "size": 999999, "browser_download_url": "{{legacyExeUrl}}" },
+                { "name": "UncheckyNG_Setup.msi", "size": {{samplePayload.Length}}, "browser_download_url": "{{msiUrl}}" },
                 { "name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "{{checksumsUrl}}" }
               ]
             }
             """;
 
-            var parsed = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 2, 0));
+            var parsed = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 9, 0));
             AssertTrue(parsed.Success && parsed.Release is not null, "Valid release JSON parsed");
-            AssertTrue(parsed.Release!.IsUpdateAvailable, "v1.0.3 is newer than 1.0.2");
-            AssertEq(installerUrl, parsed.Release.InstallerDownloadUrl ?? "", "Installer URL extracted");
+            AssertTrue(parsed.Release!.IsUpdateAvailable, "v1.0.10 is newer than 1.0.9");
+            AssertEq("UncheckyNG_Setup.msi", parsed.Release.InstallerFileName, "Prefers UncheckyNG_Setup.msi over legacy .exe");
+            AssertEq(msiUrl, parsed.Release.InstallerDownloadUrl ?? "", "MSI URL extracted");
             AssertEq(checksumsUrl, parsed.Release.ChecksumsDownloadUrl ?? "", "SHA256SUMS.txt URL extracted");
 
-            var sameVer = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 3, 0));
-            AssertTrue(sameVer.Success && !sameVer.Release!.IsUpdateAvailable, "v1.0.3 is up to date when running 1.0.3");
+            // Legacy EXE-only release still parses cleanly for backward compatibility
+            var legacyOnlyJson = $$"""
+            {
+              "tag_name": "v1.0.9",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/mrtag-oss/unchecky-ng/releases/tag/v1.0.9",
+              "assets": [
+                { "name": "UncheckyNG_Setup.exe", "size": 12345, "browser_download_url": "{{legacyExeUrl}}" },
+                { "name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "{{checksumsUrl}}" }
+              ]
+            }
+            """;
+            var parsedLegacy = UpdateChecker.ParseLatestReleaseJson(legacyOnlyJson, new Version(1, 0, 8, 0));
+            AssertTrue(parsedLegacy.Success && parsedLegacy.Release is not null, "Legacy EXE-only release parsed");
+            AssertEq("UncheckyNG_Setup.exe", parsedLegacy.Release!.InstallerFileName, "Legacy fallback selects UncheckyNG_Setup.exe");
 
-            var draftRes = UpdateChecker.ParseLatestReleaseJson("""{"tag_name":"v1.0.4","draft":true,"prerelease":false}""", new Version(1, 0, 2, 0));
+            var sameVer = UpdateChecker.ParseLatestReleaseJson(releaseJson, new Version(1, 0, 10, 0));
+            AssertTrue(sameVer.Success && !sameVer.Release!.IsUpdateAvailable, "v1.0.10 is up to date when running 1.0.10");
+
+            var draftRes = UpdateChecker.ParseLatestReleaseJson("""{"tag_name":"v1.0.11","draft":true,"prerelease":false}""", new Version(1, 0, 9, 0));
             AssertFalse(draftRes.Success, "Draft releases rejected");
 
             var tmpDir = Path.Combine(Path.GetTempPath(), $"UncheckyNGUpdateTest_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tmpDir);
             try
             {
-                // 1. Valid download + exact SHA-256 match
+                // 1. Valid MSI download + exact SHA-256 match
                 var stages = new List<UpdateDownloadStage>();
                 using (var okClient = new HttpClient(new MockUpdateHttpHandler(
-                    $"{sampleSha}  UncheckyNG_Setup.exe\r\n",
+                    $"{sampleSha}  UncheckyNG_Setup.msi\r\n",
                     samplePayload,
                     new Uri("https://objects.githubusercontent.com/github-production-release-asset/test"))))
                 {
@@ -1508,10 +1526,10 @@ internal static class Program
                         destinationDir: tmpDir,
                         httpClient: okClient).GetAwaiter().GetResult();
 
-                    AssertTrue(res.Success, $"Verified download succeeded ({res.ErrorMessage})");
+                    AssertTrue(res.Success, $"Verified MSI download succeeded ({res.ErrorMessage})");
                     AssertFalse(res.ChecksumMismatch, "No checksum mismatch on valid file");
                     AssertEq(sampleSha, res.ActualSha256 ?? "", "Actual SHA-256 matches expected");
-                    AssertTrue(!string.IsNullOrEmpty(res.InstallerPath) && File.Exists(res.InstallerPath), "Verified installer saved to disk");
+                    AssertTrue(!string.IsNullOrEmpty(res.InstallerPath) && res.InstallerPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase) && File.Exists(res.InstallerPath), "Verified .msi installer saved to disk");
                     AssertTrue(stages.Contains(UpdateDownloadStage.DownloadingChecksums), "Reported checksum download stage");
                     AssertTrue(stages.Contains(UpdateDownloadStage.DownloadingInstaller), "Reported installer download stage");
                     AssertTrue(stages.Contains(UpdateDownloadStage.VerifyingSha256), "Reported SHA-256 verification stage");
@@ -1520,9 +1538,9 @@ internal static class Program
                 }
 
                 // 2. Tampered download -> SHA-256 mismatch -> file immediately deleted
-                var tamperedPayload = System.Text.Encoding.UTF8.GetBytes("MZ_TAMPERED_PAYLOAD_DO_NOT_RUN");
+                var tamperedPayload = System.Text.Encoding.UTF8.GetBytes("TAMPERED_MSI_PAYLOAD_DO_NOT_RUN");
                 using (var badClient = new HttpClient(new MockUpdateHttpHandler(
-                    $"{sampleSha}  UncheckyNG_Setup.exe\r\n",
+                    $"{sampleSha}  UncheckyNG_Setup.msi\r\n",
                     tamperedPayload,
                     new Uri("https://objects.githubusercontent.com/github-production-release-asset/test"))))
                 {
@@ -1543,9 +1561,9 @@ internal static class Program
 
                 // 4. Untrusted redirect target -> refused
                 using (var evilRedirectClient = new HttpClient(new MockUpdateHttpHandler(
-                    $"{sampleSha}  UncheckyNG_Setup.exe\r\n",
+                    $"{sampleSha}  UncheckyNG_Setup.msi\r\n",
                     samplePayload,
-                    new Uri("https://evil.example/UncheckyNG_Setup.exe"))))
+                    new Uri("https://evil.example/UncheckyNG_Setup.msi"))))
                 {
                     var evilRes = UpdateChecker.DownloadAndVerifyUpdateAsync(
                         parsed.Release,
