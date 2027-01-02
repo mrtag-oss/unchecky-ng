@@ -51,30 +51,9 @@
       <Component Id="CmpUncheckyNGExe" Bitness="always64">
         <File Id="UncheckyNGExe" Source="$(var.PayloadDir)\UncheckyNG.exe" KeyPath="yes" />
       </Component>
-      <Component Id="CmpUncheckyNGDll" Bitness="always64">
-        <File Source="$(var.PayloadDir)\UncheckyNG.dll" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpUncheckyNGCoreDll" Bitness="always64">
-        <File Source="$(var.PayloadDir)\UncheckyNG.Core.dll" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpDepsJson" Bitness="always64">
-        <File Source="$(var.PayloadDir)\UncheckyNG.deps.json" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpRuntimeConfig" Bitness="always64">
-        <File Source="$(var.PayloadDir)\UncheckyNG.runtimeconfig.json" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpRulesDefault" Bitness="always64">
-        <File Source="$(var.PayloadDir)\rules.default.json" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpLicense" Bitness="always64">
-        <File Source="$(var.PayloadDir)\LICENSE" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpReadmeEn" Bitness="always64">
-        <File Source="$(var.PayloadDir)\README.md" KeyPath="yes" />
-      </Component>
-      <Component Id="CmpReadmeRu" Bitness="always64">
-        <File Source="$(var.PayloadDir)\README.ru.md" KeyPath="yes" />
-      </Component>
+      <Files Include="$(var.PayloadDir)\**">
+        <Exclude Files="$(var.PayloadDir)\UncheckyNG.exe" />
+      </Files>
     </ComponentGroup>
 
     <Component Id="CmpStartMenuShortcuts" Directory="AppProgramMenuDir" Guid="A91B4C12-90D5-47D8-B3F1-4D88A16E9E01" Bitness="always64">
@@ -112,7 +91,7 @@
 
     <Feature Id="MainFeature"
              Title="UncheckyNG"
-             Description="Core UncheckyNG installer offer guard application and Start Menu shortcut (requires .NET 10 Desktop Runtime x64)."
+             Description="Core UncheckyNG installer offer guard application and Start Menu shortcut."
              Level="1"
              AllowAbsent="no"
              ConfigurableDirectory="INSTALLFOLDER">

@@ -17,7 +17,7 @@ public sealed class WatchEngine : IDisposable
     private WinEventTrigger? _winEvents;
 
     private readonly Lock _pendingLock = new();
-    private readonly HashSet<nint> _pendingHwnds = [];
+    private readonly Dictionary<nint, bool> _pendingHwnds = [];
     private readonly Dictionary<nint, long> _nonInstallerCooldown = [];
     private readonly Dictionary<string, long> _removalCooldown = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -107,7 +107,7 @@ public sealed class WatchEngine : IDisposable
         catch (ObjectDisposedException) { }
     }
 
-    private void OnWinEventWindowActivity(nint rootHwnd)
+    private void OnWinEventWindowActivity(nint rootHwnd, bool forceReclassify)
     {
         if (rootHwnd == 0)
             return;
@@ -115,8 +115,19 @@ public sealed class WatchEngine : IDisposable
         var shouldWake = false;
         lock (_pendingLock)
         {
-            if (_pendingHwnds.Count < MaxPendingHwnds && _pendingHwnds.Add(rootHwnd))
+            if (_pendingHwnds.TryGetValue(rootHwnd, out var existingForce))
+            {
+                if (forceReclassify && !existingForce)
+                {
+                    _pendingHwnds[rootHwnd] = true;
+                    shouldWake = true;
+                }
+            }
+            else if (_pendingHwnds.Count < MaxPendingHwnds)
+            {
+                _pendingHwnds[rootHwnd] = forceReclassify;
                 shouldWake = true;
+            }
         }
 
         if (shouldWake && _wakeSignal.CurrentCount == 0)
@@ -127,13 +138,15 @@ public sealed class WatchEngine : IDisposable
         }
     }
 
-    private List<nint> DrainPendingHwnds()
+    private List<(nint Hwnd, bool ForceReclassify)> DrainPendingHwnds()
     {
         lock (_pendingLock)
         {
             if (_pendingHwnds.Count == 0)
                 return [];
-            var batch = new List<nint>(_pendingHwnds);
+            var batch = new List<(nint Hwnd, bool ForceReclassify)>(_pendingHwnds.Count);
+            foreach (var kv in _pendingHwnds)
+                batch.Add((kv.Key, kv.Value));
             _pendingHwnds.Clear();
             return batch;
         }
@@ -230,21 +243,37 @@ public sealed class WatchEngine : IDisposable
         }
     }
 
-    private void ScanDirtyWindows(List<nint> hwnds, AppSettings settings)
+    private void ScanDirtyWindows(List<(nint Hwnd, bool ForceReclassify)> hwnds, AppSettings settings)
     {
         var nowTick = Environment.TickCount64;
-        foreach (var hwnd in hwnds)
+        foreach (var (hwnd, forceReclassify) in hwnds)
         {
-            if (_nonInstallerCooldown.TryGetValue(hwnd, out var cooldownUntil) && nowTick < cooldownUntil)
+            if (!forceReclassify && _nonInstallerCooldown.TryGetValue(hwnd, out var cooldownUntil) && nowTick < cooldownUntil)
                 continue;
 
             try
             {
-                var events = _scanner.TryScanSingleWindow(hwnd, settings.DryRun, settings.UserExcludedProcesses, out var matchedInstaller);
-                if (!matchedInstaller)
-                    _nonInstallerCooldown[hwnd] = nowTick + NonInstallerCooldownMs;
-                else
+                var events = _scanner.TryScanSingleWindow(
+                    hwnd,
+                    settings.DryRun,
+                    settings.UserExcludedProcesses,
+                    out var matchedInstaller,
+                    out var windowVisible);
+
+                if (!windowVisible)
+                {
+                    // Window is not visible yet (e.g. initial EVENT_OBJECT_CREATE before ShowWindow):
+                    // never cache a negative cooldown so the subsequent EVENT_OBJECT_SHOW scans immediately.
                     _nonInstallerCooldown.Remove(hwnd);
+                }
+                else if (!matchedInstaller)
+                {
+                    _nonInstallerCooldown[hwnd] = nowTick + NonInstallerCooldownMs;
+                }
+                else
+                {
+                    _nonInstallerCooldown.Remove(hwnd);
+                }
 
                 EmitEvents(events);
             }

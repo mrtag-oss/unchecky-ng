@@ -242,11 +242,20 @@ public sealed class WindowScanner
         nint hwnd,
         bool dryRun,
         IReadOnlyCollection<string>? userExcludedProcesses,
-        out bool matchedInstaller)
+        out bool matchedInstaller) =>
+        TryScanSingleWindow(hwnd, dryRun, userExcludedProcesses, out matchedInstaller, out _);
+
+    public IReadOnlyList<ScanEvent> TryScanSingleWindow(
+        nint hwnd,
+        bool dryRun,
+        IReadOnlyCollection<string>? userExcludedProcesses,
+        out bool matchedInstaller,
+        out bool windowVisible)
     {
         matchedInstaller = false;
+        windowVisible = IsWindowVisible(hwnd);
         var results = new List<ScanEvent>();
-        if (!IsWindowVisible(hwnd))
+        if (!windowVisible)
             return results;
 
         GetWindowThreadProcessId(hwnd, out var pidUint);

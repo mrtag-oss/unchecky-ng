@@ -33,7 +33,7 @@ public sealed class WinEventTrigger : IDisposable
         uint dwmsEventTime);
 
     private readonly bool _includeOwnProcess;
-    private readonly Action<nint> _onTopLevelWindowEvent;
+    private readonly Action<nint, bool> _onTopLevelWindowEvent;
     private readonly WinEventProc _callback; // pinned for native lifetime
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
@@ -41,6 +41,11 @@ public sealed class WinEventTrigger : IDisposable
     private int _disposed;
 
     public WinEventTrigger(Action<nint> onTopLevelWindowEvent, bool includeOwnProcess = false)
+        : this((hwnd, _) => onTopLevelWindowEvent(hwnd), includeOwnProcess)
+    {
+    }
+
+    public WinEventTrigger(Action<nint, bool> onTopLevelWindowEvent, bool includeOwnProcess = false)
     {
         _onTopLevelWindowEvent = onTopLevelWindowEvent;
         _includeOwnProcess = includeOwnProcess;
@@ -125,9 +130,13 @@ public sealed class WinEventTrigger : IDisposable
         if (root == 0)
             root = hwnd;
 
+        // Visibility, title, and foreground transitions can turn a previously ignored
+        // (invisible or untitled) window into a matching installer, so bypass any negative cooldown.
+        var forceReclassify = eventType is EVENT_OBJECT_SHOW or EVENT_OBJECT_NAMECHANGE or EVENT_SYSTEM_FOREGROUND;
+
         try
         {
-            _onTopLevelWindowEvent(root);
+            _onTopLevelWindowEvent(root, forceReclassify);
         }
         catch
         {

@@ -30,8 +30,8 @@ Clean-room защита установщиков Windows без DLL-инъекц
   - Встроенные переводы на все **32** языка оригинала (`Русский`, `English`, `Українська`, `Deutsch`, `Français`, `Español`, `Italiano`, `Português (Brasil/Portugal)`, `Polski`, `Nederlands`, `Čeština`, `Dansk`, `Svenska`, `Norsk bokmål`, `Suomi`, `Magyar`, `Română`, `Hrvatski`, `Català`, `Български`, `Eesti`, `Lietuvių`, `Ελληνικά`, `Türkçe`, `עברית` с поддержкой RTL, `Bahasa Indonesia`, `Tiếng Việt`, `日本語`, `한국어`, `简体中文`, `繁體中文`) с автоопределением языка Windows, мгновенным переключением на лету и мультиязычными правилами установщиков.
 - **Автопроверка обновлений с автоскачиванием и проверкой SHA-256**:
   - При запуске (отключается в «Настройках») или по кнопке «Проверить обновления» (в «Настройках» и меню трея) проверяет последний релиз на GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`), уведомляет в трее при выходе новой версии, скачивает `UncheckyNG_Setup.msi` (или legacy `.exe`) и обязательно сверяет его **SHA-256** с файлом `SHA256SUMS.txt` из того же релиза перед запуском установщика (при несовпадении файл сразу удаляется).
-- **Чистый нативный Windows Installer MSI (WiX Toolset v5)**:
-  - `UncheckyNG_Setup.msi` собран как чистый 64-битный пакет Windows Installer `.msi` на **WiX Toolset v5** (без встроенных C++ DLL, без неподписанных `.exe`-обёрток с `overlay`, **`0/63` на VirusTotal**, поддерживает мастер выбора компонентов, обновление поверх установленной версии, тихий режим `/qn` и штатное удаление Windows).
+- **Автономный нативный Windows Installer MSI (WiX Toolset v5)**:
+  - `UncheckyNG_Setup.msi` собран как чистый автономный 64-битный пакет Windows Installer `.msi` на **WiX Toolset v5** со встроенным официальным **.NET 10 Desktop Runtime** (работает на любой чистой Windows 10/11 без предварительной установки `.NET` и без интернета, без встроенных C++ DLL, без неподписанных `.exe`-обёрток с `overlay`, **`0/62` на VirusTotal**, поддерживает мастер выбора компонентов, обновление поверх установленной версии, тихий режим `/qn` и штатное удаление Windows).
 
 ---
 
@@ -39,7 +39,7 @@ Clean-room защита установщиков Windows без DLL-инъекц
 
 Готовый установщик **`UncheckyNG_Setup.msi`** доступен в разделе [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
-Требуется Windows 10/11 (x64) и [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) (если среда не установлена, при первом запуске Windows сама предложит официальную ссылку Microsoft на загрузку).
+Требуется Windows 10/11 (x64) — **отдельно устанавливать `.NET` не нужно** (`.NET 10 Desktop Runtime` уже включён в `.msi`).
 
 ---
 
@@ -67,8 +67,9 @@ dotnet build UncheckyNG.slnx -c Release
 # Запуск всех тестов (38 тестов: unit + live Win32 / UIA / TACLCheckBox / встроенный апдейтер Zona и скрытые WebView2-чекбоксы / подтверждение UAC для паузы и возобновления / автопропуск офферов вперёд и назад / WinEventTrigger / UAC-переключатель / UpdateChecker SHA-256 / BlockedAppRemover и защита junction / ротация ActivityLog / открытие из трея и ярлыка / renamed .exe / 32 языка)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
-# Сборка нативного Windows Installer MSI (требуется WiX Toolset v5: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2)
+# Сборка автономного Windows Installer MSI (требуется WiX Toolset v5: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
+# (Опционально: флаг -FrameworkDependent собирает компактный ~656 КБ MSI для ПК, где уже установлен .NET 10 Desktop Runtime x64)
 
 # Тихая установка / удаление (Windows Installer MSI)
 msiexec /i .\release\UncheckyNG_Setup.msi /qn /norestart

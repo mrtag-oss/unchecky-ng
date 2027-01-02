@@ -30,8 +30,8 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
   - Embedded native translations for all **32** languages from the original Unchecky (`English`, `Russian`, `Ukrainian`, `German`, `French`, `Spanish`, `Italian`, `Portuguese (Brazil/Portugal)`, `Polish`, `Dutch`, `Czech`, `Danish`, `Swedish`, `Norwegian`, `Finnish`, `Hungarian`, `Romanian`, `Croatian`, `Catalan`, `Bulgarian`, `Estonian`, `Lithuanian`, `Greek`, `Turkish`, `Hebrew` with RTL layout, `Indonesian`, `Vietnamese`, `Japanese`, `Korean`, `Chinese Simplified & Traditional`) with automatic Windows locale detection, instant live switching, and multilingual installer rules.
 - **Automatic Update Check with SHA-256 Verification**:
   - Checks official GitHub Releases (`mrtag-oss/unchecky-ng/releases/latest`) on startup (toggleable in Settings) or on demand from Settings / system tray, notifies via Windows tray notification when a newer version is out, downloads `UncheckyNG_Setup.msi` (or legacy `.exe`), and strictly verifies its **SHA-256** checksum against `SHA256SUMS.txt` from the same release before launching the installer (any mismatched download is immediately deleted).
-- **Pure Native Windows Installer MSI (WiX Toolset v5)**:
-  - `UncheckyNG_Setup.msi` is built as a pure native 64-bit Windows Installer `.msi` package via **WiX Toolset v5** (zero custom-action C++ DLLs, zero unsigned `.exe` overlay stubs, **0/63 detections on VirusTotal**, supports FeatureTree GUI install/upgrade, `/qn` silent mode, and clean Windows uninstall).
+- **Pure Self-Contained Windows Installer MSI (WiX Toolset v5)**:
+  - `UncheckyNG_Setup.msi` is built as a pure, self-contained 64-bit Windows Installer `.msi` package via **WiX Toolset v5** with the official **.NET 10 Desktop Runtime** bundled inside (zero external prerequisites, works offline, zero custom-action C++ DLLs, zero unsigned `.exe` overlay stubs, **0/62 detections on VirusTotal**, supports FeatureTree GUI install/upgrade, `/qn` silent mode, and clean Windows uninstall).
 
 ---
 
@@ -39,7 +39,7 @@ A clean-room, injection-free Windows installer offer guard built with **C# / .NE
 
 Grab the latest **`UncheckyNG_Setup.msi`** from [GitHub Releases](https://github.com/mrtag-oss/unchecky-ng/releases).
 
-Requires Windows 10/11 (x64) and [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) (if missing on launch, Windows prompts with Microsoft's official download link).
+Requires Windows 10/11 (x64) — **no separate `.NET` runtime download needed** (`.NET 10 Desktop Runtime` is already bundled inside the `.msi`).
 
 ---
 
@@ -67,8 +67,9 @@ dotnet build UncheckyNG.slnx -c Release
 # Run the full test suite (38 tests: unit + live Win32 / UIA / TACLCheckBox / Zona in-app WebView2 hidden checkboxes / UAC pause & resume confirmation / optional-offer forward & back auto-skip / WinEventTrigger / UAC toggle / UpdateChecker SHA-256 / BlockedAppRemover & junction guard / ActivityLog rotation / tray & shortcut activation / renamed .exe / 32-language locale)
 dotnet run --project src\UncheckyNG.Tests -c Release
 
-# Build the native Windows Installer MSI (requires WiX Toolset v5: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2)
+# Build the self-contained Windows Installer MSI (requires WiX Toolset v5: dotnet tool install --global wix --version 5.0.2 ; wix extension add -g WixToolset.UI.wixext/5.0.2)
 powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
+# (Optional: pass -FrameworkDependent to build a ~656 KB MSI for systems that already have .NET 10 Desktop Runtime x64)
 
 # Silent install / uninstall (Windows Installer MSI)
 msiexec /i .\release\UncheckyNG_Setup.msi /qn /norestart

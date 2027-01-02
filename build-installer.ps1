@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '1.0.10',
+    [string]$Version = '1.0.11',
     [switch]$SelfContained,
+    [switch]$FrameworkDependent,
+    [string]$OutputName = 'UncheckyNG_Setup.msi',
     [switch]$NoRestore,
     [switch]$PublishOnly,
     [switch]$SkipPublish,
@@ -31,7 +33,8 @@ if ($NoRestore) { $extraArgs += '--no-restore' }
 $payloadDir = Join-Path $root 'obj\installer-payload'
 $releaseDir = Join-Path $root 'release'
 $wixObjDir  = Join-Path $root 'obj\wix'
-$scFlag = if ($SelfContained) { 'true' } else { 'false' }
+$isSelfContained = $SelfContained -or (-not $FrameworkDependent)
+$scFlag = if ($isSelfContained) { 'true' } else { 'false' }
 
 function Find-SignTool {
     $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -96,6 +99,9 @@ if (-not $SkipPublish) {
         '-m:1', '-nr:false',
         '-o', $payloadDir
     ) + $extraArgs
+    if ($isSelfContained) {
+        $appArgs += '-p:SatelliteResourceLanguages=en'
+    }
     & dotnet @appArgs
     if ($LASTEXITCODE -ne 0) { throw "Failed to publish UncheckyNG.App (exit $LASTEXITCODE)" }
 
@@ -119,7 +125,7 @@ if ($PublishOnly) {
     exit 0
 }
 
-Write-Host "=== 2/2 Compiling native Windows Installer MSI (release\UncheckyNG_Setup.msi) ==="
+Write-Host "=== 2/2 Compiling native Windows Installer MSI (release\$OutputName) ==="
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 New-Item -ItemType Directory -Force -Path $wixObjDir | Out-Null
 
@@ -131,7 +137,7 @@ if (-not $wixCmd) {
 $wxsPath    = Join-Path $root 'installer\UncheckyNG.wxs'
 $iconPath   = Join-Path $root 'src\UncheckyNG.App\Assets\uncheckyng.ico'
 $licenseRtf = Join-Path $root 'installer\License.rtf'
-$setupMsi   = Join-Path $releaseDir 'UncheckyNG_Setup.msi'
+$setupMsi   = Join-Path $releaseDir $OutputName
 
 & wix build $wxsPath `
     -arch x64 `
